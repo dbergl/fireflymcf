@@ -6418,6 +6418,53 @@ Tests: `tests/test_indirectwrites.py` (15) — four synthetic tests prove each s
 rest pin the 13.6 enumeration above exactly and run every scan on all three builds. The heap and its
 one 540-byte allocation are identical on 11.23 and 14.7.
 
+## Finding 95 — controls whose value changes during hibernation are painted onto the cleared framebuffer, and the wake shows them alone for ~28 ms before the compose hides the layer — `observed-on-hardware` (slow-motion video), `observed-in-emulation`, 2026-11-24
+
+**The report.** After Finding 94's fix, the owner still sees a brief flash on wake: the House
+and Chassis battery icons drawn alone on an otherwise black screen, then the whole page. On
+stock 13.6 with a floorplan that shows the LP tank, the LP tank flashes alone instead and the
+batteries do not. It comes and goes, more often after a longer sleep.
+
+**The video (stock 13.6, iPhone slow motion, assumed 240 fps).** Backlight on at frame 48;
+the LP tank icon ("Disc.") alone at its HOME position, frames 55-60 (~29 ms after
+backlight-on, ~25 ms long); black again; HOME appears at frame 127 (~330 ms). The icon is
+complete and in place: it is the control's own draw, shown too early.
+
+**The emulation.** A build with the hibernate deadline shortened to 30 s (the two `600000`
+literals at GuiCode `0x247EA0` and `0x2485B8` that re-arm cell `0x200398FC`; `0x2481C8`, the
+same value for cell `0x200398B4`, left alone), on HOME, battery voltages sent every 0.5 s. At
+hibernation the framebuffer (`0xC0000000`, RGB888) is cleared to black, backlight `TIM1 CCR1`
+= 0, layer-1 alpha 0. Change the voltages while asleep: within 1 s, 9710 px of the
+framebuffer are painted (bbox x 511-777, y 269-326 on the test build: the two battery
+containers), with the backlight still 0, alpha 0 and composing byte `0x200081D4` 0. Without
+the change the framebuffer stays black. On the wake touch, sampled every 1 ms:
+
+| after the touch | alpha | composing | on screen |
+|---|---|---|---|
+| 1 ms | 0 | 0 | backlight `0x960`, layer hidden |
+| 30 ms | 255 | 0 | **the framebuffer as sleep left it: the repainted controls alone on black** |
+| 44 ms | 255 | 1 | the compose begins |
+| 58 ms | 0 | 1 | layer hidden for the compose |
+| ~255 ms | 255 | 0 | the composed page |
+
+Stock 13.6 does the same at its own battery position (one icon, x 599-689, y 334-391);
+without a change during sleep both show black at 30 ms. The 30 ms and 28 ms match the
+video's 29 ms and 25 ms; the emulator's reveal is earlier than the coach's (its clock is not
+cycle-accurate).
+
+**The mechanism.** The per-tick redraw keeps running while the panel hibernates, so a repaint
+unit whose value changes (a value-watching wt-5 container such as a battery icon, or a tank)
+is drawn into the cleared framebuffer. That it is the live redraw (`0x24EEB8 bl 0x2588A8`) is
+inferred from the painted region (exactly the two containers); the writer was not traced. The
+wake makes the layer visible (alpha 255, composing 0) one line-interrupt frame before GuiCode
+sets the composing byte, so whatever sleep left in the framebuffer shows for that frame.
+Which control flashes depends on what changed during sleep, not on the build. A fix would
+keep the layer hidden, or clear the framebuffer, until the compose begins; none is built.
+
+**Not seen on the coach.** In the emulation a white band sweeps down from the top of the
+screen during the 44-58 ms window and again just before the reveal, with and without a
+change; the video shows neither. Taken as an emulator artifact.
+
 ## Finding 94 — the live redraw re-draws a switch's arm and nothing outside it, so a control attached over a switched card is painted over and stays blank until the next compose — `proven-from-code` (the path), `observed-in-emulation`, 2026-11-22
 
 **The question.** The owner saw two buttons a build added to HOME (attached to the HOME root and
@@ -6445,7 +6492,8 @@ matter of timing, which is why the coach shows it only as a brief flash on wake 
 layer alpha 0 (`HAL_LTDC_SetAlpha` `0x213000`, driven per frame from the line interrupt at
 `0x21CB36` by the "composing" byte `0x200081D4` GuiCode sets at `0x24EE70` and clears at
 `0x24EEBE`), so the compose is never seen; what can be seen is anything painted after the
-reveal.
+reveal, and anything painted during sleep, which shows for one window before the compose starts
+(Finding 95).
 
 **The rule.** A record drawn on top of a repaint unit (a switch, or a value-watching wt-5
 container) from OUTSIDE it is painted over whenever the unit re-draws (`repaintcheck`). The fix
