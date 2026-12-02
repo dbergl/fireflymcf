@@ -2053,6 +2053,15 @@
                     "default": null,
                     "description": "{slot, char}: an installed glyph drawn above the caption"
                   },
+                  "glyph_side": {
+                    "type": "string",
+                    "enum": [
+                      "above",
+                      "left"
+                    ],
+                    "default": "above",
+                    "description": "above: the glyph centred above the caption; left: centred vertically at the button's left, the caption centred across the button"
+                  },
                   "font": {
                     "type": [
                       "integer",

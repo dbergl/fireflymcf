@@ -1059,6 +1059,7 @@ Add a button that sends fixed RV-C frames on one DGN, on any page: a tap (mask 0
 | `h` | integer | yes |  |  |
 | `text` | string\|null |  | null | caption; \n makes two lines |
 | `glyph` | object\|null |  | null | {slot, char}: an installed glyph drawn above the caption |
+| `glyph_side` | string {"above", "left"} |  | "above" | above: the glyph centred above the caption; left: centred vertically at the button's left, the caption centred across the button |
 | `font` | integer\|null |  | null | caption font slot; null keeps the donor's |
 | `dgn` | integer |  |  | 18-bit DGN every binding sends |
 | `tap` | object\|null |  | null | {payload}: 8-byte hex sent once per press |
@@ -1292,7 +1293,7 @@ Error codes:
 - `NOT_ATTACHED`, `AMBIGUOUS_ATTACH` — a control is attached by no record, or by more than one (in `from`, or in all objects when `from` is omitted).
 - `NOT_A_SWITCH` — `into.switch` does not name a type-6 record with arms, or its slot differs.
 - `NO_ROOT` — no page root reaches `from`.
-- `NO_POSITION` — a copied attach has no x/y geometry field to correct, or the correction did not converge. CONTROL_CHANGED, CONTROL_DROPPED, CONTROL_ADDED, LAYOUT_MOVED, STATE_CHANGED,
+- `NO_POSITION` — a copied attach draws off its place and has no x/y geometry field to correct (one with none is copied only where it draws in place), or the correction did not converge. CONTROL_CHANGED, CONTROL_DROPPED, CONTROL_ADDED, LAYOUT_MOVED, STATE_CHANGED,
 - `REPAINT_OVERLAP` — the assertions above.
 - `INSERT_REFUSED`, `RELOCATE_REFUSED`, `POINTER_INSIDE` — the relocation gates refused.
 

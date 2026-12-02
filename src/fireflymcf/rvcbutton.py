@@ -293,6 +293,11 @@ def _relabel(raw: bytes, text: str) -> bytes:
     return out
 
 
+GLYPH_SIDES = ("above", "left")
+GLYPH_LEFT_PAD = 12          # px from the inner box's left edge to a "left" glyph's ink
+GLYPH_LEFT_GAP = 6           # px the centred caption's ink keeps clear of it
+
+
 def capsule_record(donors: bytes, *, fill_index: int, iw: int, ih: int) -> bytes:
     """The `rvc.capsule` template at inner size `iw` x `ih`, its mode-7 fillA `fill_index`
     (refused at or above `donors.mode7_index_limit`)."""
@@ -309,12 +314,18 @@ def capsule_record(donors: bytes, *, fill_index: int, iw: int, ih: int) -> bytes
 def button_records(donors: bytes, *, touch_id: int | None, w: int, h: int, text: str | None,
                    glyph: tuple[int, str] | None, font: int | None,
                    fill_index: int | None, x: int = 0, y: int = 0,
-                   glyph_image: bytes | None = None) -> list[bytes]:
+                   glyph_image: bytes | None = None,
+                   glyph_side: str = "above") -> list[bytes]:
     """The button's record fragments, in flow order (module docstring), from the frozen
     `donors` templates, gated on the image `donors`. `x, y` place the absolute box;
     `fill_index` None keeps Batt Heat's static colour (`aescompact.BATT_HEAT_FILL_INDEX`).
     `glyph` is `(font slot, char)`, its metrics read from `glyph_image` (the image it is
-    installed in; default `donors`)."""
+    installed in; default `donors`). `glyph_side` "above" centres the glyph in the area above
+    the caption; "left" centres it vertically `GLYPH_LEFT_PAD` px inside the inner box's left
+    edge, the caption still centred across the whole inner box and refused if its ink would
+    reach the glyph."""
+    if glyph_side not in GLYPH_SIDES:
+        raise RvcButtonError(f"glyph_side must be one of {GLYPH_SIDES}, got {glyph_side!r}")
     a = aescompact
     inset = a.PUMP_OUTLINE_INSET
     iw, ih = w - 2 * inset, h - 2 * inset
@@ -340,20 +351,33 @@ def button_records(donors: bytes, *, touch_id: int | None, w: int, h: int, text:
         slot, char = glyph
         img = donors if glyph_image is None else glyph_image
         g = glyphs.decode_glyph(img, glyphs.font_for_slot(img, slot).glyph_index(ord(char)))
-        area = ih
-        if text is not None:
-            cap_h = metrics.font_metrics(donors, cap_font).height * (text.count("\n") + 1)
-            area = ih - cap_h
-            strip = area
-        if g.width > iw or g.height > area:
-            raise RvcButtonError(f"the {g.width} x {g.height} glyph does not fit the "
-                                 f"{iw} x {area} area above the caption")
         # the panel draws a wtype-0 character's bitmap at the pen plus `wt0_ink_offset`: its
         # x bearing cancelled (given measuring class 2, not checked here), and `font.top - y`
         # rows ABOVE the pen (GUICODE Finding 84), so the pen sits below the ink it centres
         ink_dx, ink_dy = metrics.wt0_ink_offset(img, slot, char)
-        gx = (iw - g.width) // 2 - ink_dx
-        gy = (area - g.height) // 2 - ink_dy
+        if glyph_side == "left":
+            if GLYPH_LEFT_PAD + g.width > iw or g.height > ih:
+                raise RvcButtonError(f"the {g.width} x {g.height} glyph does not fit the "
+                                     f"{iw} x {ih} inner box {GLYPH_LEFT_PAD} px from its left")
+            if text is not None:
+                tw = max(metrics.text_width(donors, cap_font, line)
+                         for line in text.split("\n"))
+                if (iw - tw) // 2 < GLYPH_LEFT_PAD + g.width + GLYPH_LEFT_GAP:
+                    raise RvcButtonError(f"the {tw}-px caption {text!r}, centred in {iw} px, "
+                                         f"meets the {g.width}-px glyph at the left")
+            gx = GLYPH_LEFT_PAD - ink_dx
+            gy = (ih - g.height) // 2 - ink_dy
+        else:
+            area = ih
+            if text is not None:
+                cap_h = metrics.font_metrics(donors, cap_font).height * (text.count("\n") + 1)
+                area = ih - cap_h
+                strip = area
+            if g.width > iw or g.height > area:
+                raise RvcButtonError(f"the {g.width} x {g.height} glyph does not fit the "
+                                     f"{iw} x {area} area above the caption")
+            gx = (iw - g.width) // 2 - ink_dx
+            gy = (area - g.height) // 2 - ink_dy
     if text is not None:
         if strip:
             frags.append(cornermark.build_empty_record(0, strip))
