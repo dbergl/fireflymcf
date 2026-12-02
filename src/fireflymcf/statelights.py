@@ -143,14 +143,15 @@ def build_arm(donors: bytes, *, fill_index: int, body: list[bytes], w: int, h: i
 
 
 def state_arm(donors: bytes, image: bytes, *, fill_index: int, w: int, h: int,
-              text: str | None, glyph: tuple[int, str] | None, font: int | None) -> bytes:
+              text: str | None, glyph: tuple[int, str] | None, font: int | None,
+              glyph_side: str = "above") -> bytes:
     """One state arm (module docstring, "State arms"): the capsule in `fill_index`, then the
     caption `text` and the glyph `glyph` as `rvcbutton.button_records` lays them out for a
     `w` x `h` button, its glyph metrics read from `image`. `<count>` + records, padded to 4."""
     try:
         frags = rvcbutton.button_records(donors, touch_id=None, w=w, h=h, text=text,
                                          glyph=glyph, font=font, fill_index=fill_index,
-                                         glyph_image=image)[2:]
+                                         glyph_image=image, glyph_side=glyph_side)[2:]
     except ValueError as e:
         raise StateLightsError(f"state arm {text!r} / {glyph!r}: {e}") from e
     payload = cornermark._object(frags)

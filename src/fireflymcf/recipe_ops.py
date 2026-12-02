@@ -4973,8 +4973,9 @@ class ReattachControl(MoveControl):
                     one (in `from`, or in all objects when `from` is omitted).
       NOT_A_SWITCH -- `into.switch` does not name a type-6 record with arms, or its slot differs.
       NO_ROOT -- no page root reaches `from`.
-      NO_POSITION -- a copied attach has no x/y geometry field to correct, or the correction
-                    did not converge.
+      NO_POSITION -- a copied attach draws off its place and has no x/y geometry field to
+                    correct (one with none is copied only where it draws in place), or the
+                    correction did not converge.
       CONTROL_CHANGED, CONTROL_DROPPED, CONTROL_ADDED, LAYOUT_MOVED, STATE_CHANGED,
       REPAINT_OVERLAP -- the assertions above.
       INSERT_REFUSED, RELOCATE_REFUSED, POINTER_INSIDE -- the relocation gates refused.
@@ -5171,12 +5172,6 @@ class ReattachControl(MoveControl):
                               "empty" % frm)
         rec_bytes = {c: bytes(data[frm_recs[i].offset:frm_recs[i].offset + frm_recs[i].size])
                      for c, (_, i) in att.items()}
-        for c, (_, i) in att.items():
-            r = frm_recs[i]
-            if records.geom_offset(data, r, 0) is None or records.geom_offset(data, r, 1) is None:
-                raise RecipeError("NO_POSITION", "the attach of object %d (object %d record %d) "
-                                  "has no x/y geometry field to place its copies with"
-                                  % (c, frm, i))
 
         # 1. measure before
         roots = self._roots(data, frm, self.source_root, "source")
@@ -5237,6 +5232,14 @@ class ReattachControl(MoveControl):
                 for gi, s in ((0, shift[0]), (1, shift[1])):
                     if s:
                         off = records.geom_offset(cur, rec, gi)
+                        if off is None:
+                            # an attach with no x/y field (an add_rvc_button's: its box
+                            # record places it absolutely) can only be copied where it
+                            # already draws in place
+                            raise RecipeError("NO_POSITION", "object %d record %d: the copy "
+                                              "of object %d's attach draws %+d px off in %s "
+                                              "and has no %s geometry field to correct"
+                                              % (d, j, c, s, "xy"[gi], "xy"[gi]))
                         old = struct.unpack_from("<H", cur, off)[0]
                         _put16(buf, off, (old - s) & 0xFFFF, ctx,
                                "reattach_control place obj %d rec %d %s -= %d"
@@ -5266,7 +5269,8 @@ class ReattachControl(MoveControl):
             was_ctrl, was_rest = self._split(was_walk, old_steps)
             now_ctrl, now_rest = self._split(now_walk, new_steps)
             now_rest = [r for r in now_rest if r.key[-1] not in new_steps]
-            deltas = pagewalk.diff(was_rest, now_rest, remaps[pid])
+            deltas = [d for d in pagewalk.diff(was_rest, now_rest, remaps[pid])
+                      if not _inkless_move(d)]
             if deltas:
                 states = [d for d in deltas if d.kind == "state"]
                 raise RecipeError("STATE_CHANGED" if states and len(states) == len(deltas)
@@ -5376,6 +5380,22 @@ class ReattachControl(MoveControl):
         return "reattached object(s) %s from object %d into %s%s" % (
             h["controls"], h["from"], h["into"],
             "; no longer drawn in %d walk(s)" % len(h["dropped"]) if h["dropped"] else "")
+
+
+def _inkless_move(d) -> bool:
+    """A `moved` delta of a record that draws nothing in either walk -- an empty wtype-11 label
+    with a zero-area box, as `add_text_label`/`add_rvc_button` end an object with to hand the
+    walk's font, align and colours back -- with every carried state the same. Its pen position
+    is not drawn, so a pen left elsewhere by a re-attached child does not move anything
+    visible."""
+    b, a = d.before, d.after
+    if d.kind != "moved" or b is None or a is None:
+        return False
+    def inkless(r):
+        return (r.wtype == 11 and not r.label and r.box[0] == r.box[2] and r.box[1] == r.box[3])
+    return (inkless(b) and inkless(a)
+            and (b.font, b.align, b.colors, b.value_slot, b.color_state)
+            == (a.font, a.align, a.colors, a.value_slot, a.color_state))
 
 
 def paints_or_box(r):
@@ -8253,7 +8273,7 @@ class AddAesBattHeat(Op):
             "binding_start": binding_start,
             "x": self.x, "y": self.y, "w": self.w, "h": self.h, "text": self.text,
             "enable_wire": self.enable_wire, "off_wire": self.off_wire,
-            "glyph": None, "glyph_x_bearing": 0, "font": None,
+            "glyph": None, "glyph_x_bearing": 0, "glyph_side": "above", "font": None,
             "parent": aescompact.ELECTRICAL_AES_BODY,
             "placement": "append", "toggle": None, "cycle": None, "body_span": None,
             # the keys an `add_rvc_button` handle carries, with the values this preset builds:
@@ -10207,7 +10227,8 @@ class AddTextLabel(_LabelBox, Op):
                                             h["h"], framed_at, h["object"], h["parent"]))
 
 
-_STATE_KEYS = {"match", "text", "glyph", "lit", "colour"}
+_STATE_KEYS = {"match", "text", "glyph", "lit", "colour", "gated"}
+_GATED_KEYS = {"text", "glyph", "lit", "colour"}
 _UNKNOWN_KEYS = {"text", "glyph", "lit", "colour", "variant"}
 _MATCH_KEYS = {"source", "mask", "shift", "eq", "range"}
 _STATES_ENTRY_KEYS = {"button", "states", "unknown", "check_order", "wrap", "lit_when"}
@@ -10242,7 +10263,10 @@ class AddButtonStates(Op):
     **lit_when** (a match): while it does not hold, every state draws in `off_colour` (its
     text and glyph unchanged) -- e.g. a fan-speed button lit only while the A/C runs. The cell
     then holds the state's index plus N+1, arms N+1..2N drawing the gated states; the unknown
-    state draws as itself either way.
+    state draws as itself either way. A state's `gated` look replaces that default for its
+    gated arm: its text and glyph (default the state's) and, when it names `lit` or `colour`,
+    its fill (otherwise `off_colour`) -- e.g. a burner button lit while selected, its glyph a
+    flame while the burner fires and another while it does not.
 
     Every page reaching the button is walked before and after the wrap in every switch-arm set,
     and after it in every one of the new switch's arms: nothing but the button's own records
@@ -10254,8 +10278,8 @@ class AddButtonStates(Op):
       buttons: 1+ entries, each {button: {ref}, states, unknown?, check_order?, wrap?,
                lit_when?}:
         button: an `add_rvc_button` handle (any form but toggle).
-        states: 2-16 entries {match, text?, glyph?, lit?, colour?}; a cycle button needs one
-                per payload, in payload order.
+        states: 2-16 entries {match, text?, glyph?, lit?, colour?, gated?}; a cycle button
+                needs one per payload, in payload order.
           match: {source, mask?, shift?, eq | range: [lo, hi]}; source {var} | {ref} |
                  {dgn, instance|selector}, resolved like `add_button_status`'s. mask default
                  0xFFFF, shift 0; 0 <= lo <= hi <= 0xFFFE (a slot still 0xFFFF is stale and
@@ -10263,6 +10287,8 @@ class AddButtonStates(Op):
                  state whose range names it.
           text: the caption (default the button's); glyph {slot, char} (default the button's);
           lit: default false; colour [r, g, b] overrides lit.
+          gated: {text?, glyph?, lit?, colour?}: the look while lit_when fails (needs
+                 lit_when); default the state's text and glyph in off_colour.
         unknown: {text?, glyph?, lit?, colour?, variant?} with no match (default the
                  button's own text and glyph, off, variant 0).
         check_order: the state indices in the order the routine tries them (default 0..N-1):
@@ -10388,6 +10414,7 @@ class AddButtonStates(Op):
         out["lit"] = lit
         if spec.get("colour") is not None:
             out["colour"] = self._rgb("%s.colour" % where, spec["colour"])
+        out["fill_given"] = "lit" in spec or spec.get("colour") is not None
         return out
 
     def validate(self):
@@ -10417,13 +10444,17 @@ class AddButtonStates(Op):
                     and 2 <= len(states) <= rvcbutton.MAX_CYCLE_STATES):
                 raise self._bad("%s.states must list 2..%d states, got %r"
                                 % (where, rvcbutton.MAX_CYCLE_STATES, states))
-            looks, matches = [], []
+            looks, matches, gated = [], [], []
             for k, st in enumerate(states):
                 w = "%s.states[%d]" % (where, k)
                 looks.append(self._look(w, st, _STATE_KEYS))
                 if not isinstance(st, dict) or "match" not in st:
                     raise self._bad("%s needs a match" % w)
                 matches.append(self._match("%s.match" % w, st["match"]))
+                gated.append(None if st.get("gated") is None
+                             else self._look("%s.gated" % w, st["gated"], _GATED_KEYS))
+            if any(gated) and e.get("lit_when") is None:
+                raise self._bad("%s: a state's gated look needs lit_when" % where)
             unknown = self._look("%s.unknown" % where, e.get("unknown", {}), _UNKNOWN_KEYS)
             variant = (e.get("unknown") or {}).get("variant", 0)
             if not (isinstance(variant, int) and not isinstance(variant, bool)
@@ -10441,6 +10472,7 @@ class AddButtonStates(Op):
             gate = (None if e.get("lit_when") is None
                     else self._match("%s.lit_when" % where, e["lit_when"]))
             self.entries.append({"ref": button["ref"], "looks": looks, "matches": matches,
+                                 "gated": gated,
                                  "unknown": unknown, "unknown_variant": variant,
                                  "order": order, "wrap": wrap, "gate": gate})
 
@@ -10518,7 +10550,20 @@ class AddButtonStates(Op):
                      for k, lk in enumerate(e["looks"])]
             unknown = self._resolved_look(data, e, bh, e["unknown"], "unknown")
             off = theme.resolve_fill_index(data, color=self.off_colour)
-            plans.append((e, bh, srcs, gate_src, looks, unknown, off))
+            gated = []
+            for k, g in enumerate(e["gated"]):
+                if g is None:
+                    gated.append((looks[k][0], looks[k][1], off))
+                    continue
+                st = e["looks"][k]
+                merged = {"lit": g["lit"] if g["fill_given"] else False}
+                for key in ("text", "glyph"):
+                    if key in g or key in st:
+                        merged[key] = g.get(key, st.get(key))
+                if g.get("colour") is not None:
+                    merged["colour"] = g["colour"]
+                gated.append(self._resolved_look(data, e, bh, merged, "state %d gated" % k))
+            plans.append((e, bh, srcs, gate_src, looks, unknown, off, gated))
 
         try:
             out, cells, cell_edits = readout.allocate_fresh_cells(
@@ -10538,7 +10583,8 @@ class AddButtonStates(Op):
                                for (e, bh, srcs, *_r), cell in zip(plans, cells)))
 
         drawn = []
-        for (e, bh, srcs, gate_src, looks, unknown, off), cell, item in zip(plans, cells, items):
+        for (e, bh, srcs, gate_src, looks, unknown, off, gated), cell, item in zip(
+                plans, cells, items):
             n = len(looks)
             # (match value, (text, glyph, fill)): the default arm first (the unknown state),
             # then DESCENDING: the panel scans the whole band for the value, and an ascending
@@ -10546,12 +10592,13 @@ class AddButtonStates(Op):
             # table with a shifted window (`enumlabel` module docstring)
             rest = [(k, looks[k]) for k in range(n)]
             if e["gate"] is not None:
-                rest += [(n + 1 + k, (looks[k][0], looks[k][1], off)) for k in range(n)]
+                rest += [(n + 1 + k, gated[k]) for k in range(n)]
             arm_looks = [(0xFFFF, unknown)] + sorted(rest, key=lambda a: -a[0])
             try:
                 arm_objects = [statelights.state_arm(ctx.stock, out, fill_index=fill,
                                                      w=bh["w"], h=bh["h"], text=text,
-                                                     glyph=glyph, font=bh.get("font"))
+                                                     glyph=glyph, font=bh.get("font"),
+                                                     glyph_side=bh.get("glyph_side", "above"))
                                for _v, (text, glyph, fill) in arm_looks]
                 bglyph = (None if bh.get("glyph") is None
                           else (bh["glyph"]["slot"], bh["glyph"]["char"]))
@@ -10798,6 +10845,11 @@ class AddRvcButton(Op):
                      "description": "caption; \\n makes two lines"},
             "glyph": {"type": ["object", "null"], "default": None,
                       "description": "{slot, char}: an installed glyph drawn above the caption"},
+            "glyph_side": {"type": "string", "enum": list(rvcbutton.GLYPH_SIDES),
+                           "default": "above",
+                           "description": "above: the glyph centred above the caption; left: "
+                                          "centred vertically at the button's left, the "
+                                          "caption centred across the button"},
             "font": {"type": ["integer", "null"], "default": None,
                      "description": "caption font slot; null keeps the donor's"},
             "dgn": {"type": "integer", "description": "18-bit DGN every binding sends"},
@@ -10867,6 +10919,12 @@ class AddRvcButton(Op):
                                 "got %r" % (glyph,))
             glyph = (glyph["slot"], glyph["char"])
         self.glyph = glyph
+        self.glyph_side = self._param("glyph_side", "above")
+        if self.glyph_side not in rvcbutton.GLYPH_SIDES:
+            raise self._bad("glyph_side must be one of %s, got %r"
+                            % (list(rvcbutton.GLYPH_SIDES), self.glyph_side))
+        if self.glyph_side != "above" and glyph is None:
+            raise self._bad("glyph_side %r needs a glyph" % self.glyph_side)
         self.font = self._int("font", None)
         if self.font is not None and not 0 <= self.font <= 0xFE:
             raise self._bad("font must be a slot 0..254, got %d" % self.font)
@@ -10994,7 +11052,8 @@ class AddRvcButton(Op):
         try:
             frags = rvcbutton.button_records(
                 ctx.stock, touch_id=group, w=self.w, h=self.h, text=self.text, glyph=self.glyph,
-                font=self.font, fill_index=fill, x=self.x, y=self.y, glyph_image=out)
+                font=self.font, fill_index=fill, x=self.x, y=self.y, glyph_image=out,
+                glyph_side=self.glyph_side)
         except ValueError as e:                  # RvcButtonError: a box its content cannot fit
             raise self._bad(str(e))
         # The glyph's pen is placed by the class-2 horizontal rule (`metrics.wt0_ink_offset`);
@@ -11040,6 +11099,7 @@ class AddRvcButton(Op):
             "x": self.x, "y": self.y, "w": self.w, "h": self.h, "text": self.text,
             "glyph": None if self.glyph is None else {"slot": self.glyph[0],
                                                       "char": self.glyph[1]},
+            "glyph_side": self.glyph_side,
             "font": self.font, "colour": list(self.colour),
             "toggle": (None if self.form != "toggle"
                        else {"off_payload": self.off, "on_payload": self.on}),
@@ -11071,9 +11131,12 @@ class AddRvcButton(Op):
     def verify(self, data, ctx):
         h = ctx.handles[self.spec.id]
         gs, tab = _gs_tab(data)
-        parent = records.object_records(data, gs + tab[h["parent"]])
-        assert any(r.wtype == 5 and r.child_index == h["object"] for r in parent), \
-            "the button object %d is not attached under %d" % (h["object"], h["parent"])
+        # a later reattach_control moves the attach into its destinations (`ctx.reattached`)
+        hosts = ctx.reattached.get((h["parent"], h["object"]), [h["parent"]])
+        for host in hosts:
+            recs = records.object_records(data, gs + tab[host])
+            assert any(r.wtype == 5 and r.child_index == h["object"] for r in recs), \
+                "the button object %d is not attached under %d" % (h["object"], host)
         recs = records.object_records(data, gs + tab[h["object"]])
         ids = [data[r.end - 2] | (data[r.end - 1] << 8) for r in recs if r.wtype == 12]
         assert ids == ([] if h["form"] == "display" else [h["group"]]), \
