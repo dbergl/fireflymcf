@@ -91,13 +91,27 @@ def close_region(data: bytes, touch_id: int) -> bytes:
     return pd.touch(data, *CLOSE, touch_id)
 
 
-def root_body(data: bytes, root: int, extra: list[bytes]) -> bytes:
-    """`root`'s payload (`<count><records>`, unpadded) with `extra` appended after its records."""
+def is_restore(r) -> bool:
+    """A trailing restore record (`enumlabel.restore_record`): an empty, label-less wtype-11 that
+    only writes back the font, align and colours its object entered with."""
+    return r.wtype == 11 and not r.label
+
+
+def root_body(data: bytes, root: int, extra: list[bytes], before_restore: bool = False) -> bytes:
+    """`root`'s payload (`<count><records>`, unpadded) with `extra` appended after its records,
+    or with `before_restore`, before a trailing restore record (`is_restore`), so the object
+    still hands back the state it entered with: records appended after the restore would leave
+    their own font and colours to everything the page draws next (the gear's font 24 on an
+    `add_text_label` host, 2026-12-02)."""
     gs, _ = guidata.guidata_extent(data)
     start = gs + guidata.object_tables(data)[1][root]
     recs = records.object_records(data, start)
     if len(recs) + len(extra) > 0xFF:
         raise PopupPageError(f"root {root} would carry {len(recs) + len(extra)} records (max 255)")
+    if before_restore and len(recs) > 1 and is_restore(recs[-1]):
+        cut = recs[-1].offset
+        return (bytes([len(recs) + len(extra)]) + bytes(data[start + 1:cut]) + b"".join(extra)
+                + bytes(data[cut:recs[-1].end]))
     return bytes([len(recs) + len(extra)]) + bytes(data[start + 1:recs[-1].end]) + b"".join(extra)
 
 

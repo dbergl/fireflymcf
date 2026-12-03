@@ -561,7 +561,7 @@ class McfPatcher:
         `repad` for the hardware observation that settled it.
         """
         field = repad(site.text, old, new, site.length, align)
-        self._add(site.text_offset, site.text.encode("ascii"), field.encode("ascii"),
+        self._add(site.text_offset, site.text.encode("ascii"), field.encode("latin-1"),
                   f"label {site.text!r} -> {field!r}")
 
     def set_position(self, element: DrawElement,

@@ -351,7 +351,7 @@ Replace a label's text. Same-size by default (padded to the field); a longer tex
 |---|---|---|---|---|
 | `object` | integer | yes |  | stock object index holding the label |
 | `old` | string | yes |  | current text (or unique substring of the field) |
-| `new` | string | yes |  | replacement text |
+| `new` | string | yes |  | replacement text; latin-1, a non-ASCII character only same-size and only if the label's font draws it |
 | `align` | string {"right", "left", "center"} |  | "right" | which side the same-size pad goes. 'right' preserves a left-aligned label's indent; use 'center' when the record centres its text, where trailing pad shifts it visibly |
 | `allow_grow` | boolean |  | false | permit a relocating grow when the text does not fit |
 
@@ -361,6 +361,8 @@ Error codes:
 - `AMBIGUOUS_LABEL` — object has more than one label field containing `old`
 - `LABEL_TOO_LONG` — `new` does not fit the field and `allow_grow` was not set; offers=["grow", "shorten"]
 - `GROW_REFUSED` — `labels.grow_label` refused the relocating grow
+- `BAD_PARAMS` — `new` is not latin-1, or is not ASCII and does not fit the field (a grow writes ASCII only)
+- `NO_GLYPH` — a non-ASCII character of `new` is not a real glyph in the label's font (it would draw the fallback)
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
