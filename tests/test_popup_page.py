@@ -137,3 +137,32 @@ def test_opener_partly_over_a_later_background_refused():
         _project(dict(PARAMS, opener={"page": "ELECTRICAL", "at": [240, 262]})), stock)
     assert not res.ok
     assert [e["code"] for e in res.errors] == ["OPENER_OVERLAP"], res.errors
+
+
+def test_gear_on_a_label_goes_before_its_restore():
+    """A gear whose background is an `add_text_label`'s fill is drawn by that label's object, and
+    goes BEFORE the object's trailing restore record: appended after it, the gear's font 24 and
+    colours leak to everything the page draws next (a CLIMATE title, 2026-12-02)."""
+    from fireflymcf import popuppage
+    stock = open(STOCK, "rb").read()
+    root = layout.screen_object_map(stock)[1]
+    p = json.loads(_project(dict(PARAMS, opener={"page": "ELECTRICAL", "at": AT})).to_json())
+    p["ops"].insert(0, {"id": "lbl", "type": "add_text_label", "enabled": True,
+                        "params": {"parent": root, "x": AT[0] - 10, "y": AT[1] - 4, "w": 110,
+                                   "h": 46, "font": 14, "text": "A", "align": "right",
+                                   "background": [39, 40, 98]}})
+    res = recipe.compile_project(recipe.Project.from_json(json.dumps(p)), stock)
+    assert res.ok, res.errors
+    data = res.data
+    gs, _ = guidata.guidata_extent(data)
+    obj = res.handles["lbl"]["object"] if hasattr(res, "handles") else None
+    tab = guidata.object_tables(data)[1]
+    hosts = [o for o in range(len(tab))
+             if any(r.wtype == 12 and r.geom[:2] == AT
+                    for r in records.object_records(data, gs + tab[o]) if r.geom)]
+    assert len(hosts) == 1 and (obj is None or hosts == [obj])
+    recs = records.object_records(data, gs + tab[hosts[0]])
+    assert [r.wtype for r in recs] == [33, 11, 33, 11, 12, 11]
+    assert popuppage.is_restore(recs[-1])
+    assert [bytes(data[r.offset:r.end]) for r in recs[2:5]] == \
+        popuppage.gear_records(data, *AT, GEAR_LEAF)

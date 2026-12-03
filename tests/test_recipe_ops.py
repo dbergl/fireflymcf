@@ -2430,3 +2430,45 @@ def test_level_page_frame_check_ignores_colour_modes_but_not_structure(stock):
     off = records.geom_offset(stock, rec, 2)
     buf[off] ^= 1                                                  # width changes
     assert AddLevelPage._structure_hex(bytes(buf), rec) != before
+
+
+# rename_label writes a latin-1 character same-size when the label's font draws it: an icon
+# put there by install_glyph (font 16 0x90 is a single unused stub on 13.6; " CLIMATE" is
+# object 888's font-16 title).
+_ICON_ROWS = ["0ff0", "ffff", "ffff", "0ff0"]
+
+
+def _icon_op():
+    return recipe.OpSpec(id="g", type="install_glyph",
+                         params={"slot": 16, "char": "\x90", "y": (31 - 4) // 2,
+                                 "rows": _ICON_ROWS})
+
+
+def test_rename_writes_an_installed_glyph(stock, stock_hash):
+    r = compile_ops(stock, stock_hash, _icon_op(),
+                    recipe.OpSpec(id="a", type="rename_label",
+                                  params={"object": 888, "old": " CLIMATE", "new": " \x90"}))
+    assert r.ok, r.errors
+    assert " \x90      " in labels_of(r.data, 888)
+
+
+def test_rename_refuses_a_character_its_font_lacks(stock, stock_hash):
+    r = compile_ops(stock, stock_hash,
+                    recipe.OpSpec(id="a", type="rename_label",
+                                  params={"object": 888, "old": " CLIMATE", "new": " \x90"}))
+    assert not r.ok and r.errors[0]["code"] == "NO_GLYPH"
+
+
+def test_rename_grows_ascii_only(stock, stock_hash):
+    r = compile_ops(stock, stock_hash, _icon_op(),
+                    recipe.OpSpec(id="a", type="rename_label",
+                                  params={"object": 888, "old": " CLIMATE",
+                                          "new": " \x90 AIR CONDITIONER", "allow_grow": True}))
+    assert not r.ok and r.errors[0]["code"] == "BAD_PARAMS"
+
+
+def test_rename_refuses_text_outside_latin1(stock, stock_hash):
+    r = compile_ops(stock, stock_hash,
+                    recipe.OpSpec(id="a", type="rename_label",
+                                  params={"object": 888, "old": " CLIMATE", "new": " ☃"}))
+    assert not r.ok and r.errors[0]["code"] == "BAD_PARAMS"

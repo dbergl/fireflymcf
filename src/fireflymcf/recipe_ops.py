@@ -87,7 +87,9 @@ class RenameLabel(Op):
     Params:
       object: int — stock object index holding the label
       old: str — current text (or a unique substring of the field) to match against
-      new: str — replacement text
+      new: str — replacement text. Latin-1: a character outside printable ASCII (an icon or
+             artwork `install_glyph` put in the label's font) is written only by the same-size
+             path, and only when the label's font draws it as a real glyph
       align: "right"|"left"|"center" (default "right") — where the same-size pad goes.
              "right" preserves the indent a LEFT-aligned label draws from. Use "center" for a
              record whose R49 h-align byte is 2: it centres each line by the padded width, so
@@ -103,6 +105,10 @@ class RenameLabel(Op):
       LABEL_TOO_LONG — `new` does not fit the field and `allow_grow` was not set;
                        offers=["grow", "shorten"]
       GROW_REFUSED — `labels.grow_label` refused the relocating grow
+      BAD_PARAMS — `new` is not latin-1, or is not ASCII and does not fit the field (a grow
+                   writes ASCII only)
+      NO_GLYPH — a non-ASCII character of `new` is not a real glyph in the label's font (it
+                 would draw the fallback)
       CELL_TABLE_NO_BOUND, CELL_TABLE_CANDIDATES, CELL_TABLE_BOUND_AMBIGUOUS — the display-cell
         table does not locate on this image (`celltables.locate`)
       TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
@@ -121,7 +127,8 @@ class RenameLabel(Op):
         "properties": {
             "object": {"type": "integer", "description": "stock object index holding the label"},
             "old": {"type": "string", "description": "current text (or unique substring of the field)"},
-            "new": {"type": "string", "description": "replacement text"},
+            "new": {"type": "string", "description": "replacement text; latin-1, a non-ASCII "
+                    "character only same-size and only if the label's font draws it"},
             "align": {"type": "string", "enum": ["right", "left", "center"],
                       "default": "right",
                       "description": "which side the same-size pad goes. 'right' preserves a "
@@ -142,6 +149,35 @@ class RenameLabel(Op):
             raise RecipeError("BAD_PARAMS", "align must be 'right', 'left' or 'center', got %r"
                               % self.align, op_id=self.spec.id)
         self.allow_grow = self._param("allow_grow", False, kind=bool)
+        try:
+            self.new.encode("latin-1")
+        except UnicodeEncodeError:
+            raise RecipeError("BAD_PARAMS", "new %r is not latin-1" % self.new,
+                              op_id=self.spec.id)
+
+    def _require_glyphs(self, data, gs, site):
+        """Every non-ASCII character of `new` must be a real glyph in the font of the record
+        that holds `site` (ASCII is every text font's own)."""
+        wide = sorted({c for c in self.new if not " " <= c <= "~"})
+        if not wide:
+            return
+        gs_, tab = _gs_tab(data)
+        rec = next((r for r in records.object_records(data, gs_ + tab[self.object])
+                    if r.label_offset == site.text_offset), None)
+        if rec is None or rec.font is None:
+            raise RecipeError("NO_GLYPH", "the record holding %r in object %d has no font to "
+                              "check %r against" % (self.old, self.object, wide),
+                              op_id=self.spec.id)
+        font = glyphs.font_for_slot(data, rec.font)
+        for c in wide:
+            if not font.first <= ord(c) <= font.last:
+                raise RecipeError("NO_GLYPH", "font %d has no %r" % (rec.font, c),
+                                  op_id=self.spec.id)
+            try:
+                glyphs.decode_glyph(data, font.glyph_index(ord(c)))
+            except glyphs.GlyphError:
+                raise RecipeError("NO_GLYPH", "font %d draws %r as the fallback; install a "
+                                  "glyph for it first" % (rec.font, c), op_id=self.spec.id)
 
     def apply(self, data, ctx):
         _require_object(data, self.object, self.spec.id)
@@ -157,6 +193,7 @@ class RenameLabel(Op):
                               % (self.object, len(sites), self.old))
         site = sites[0]
         if len(self.new) <= len(site.text):
+            self._require_glyphs(data, gs, site)
             patcher = patch.McfPatcher(data)
             try:
                 patcher.set_label(site, self.old, self.new, align=self.align)
@@ -177,6 +214,9 @@ class RenameLabel(Op):
                 "makes this a relocating build" % (self.new, len(self.new),
                                                   len(site.text), self.old),
                 offers=["grow", "shorten"])
+        if not self.new.isascii():
+            raise RecipeError("BAD_PARAMS", "%r is not ASCII: only a same-size rename writes "
+                              "other characters" % self.new, op_id=self.spec.id)
         try:
             out, padded, edits, at = labels.grow_label(data, self.object,
                                                        site.text, self.new)
@@ -10176,7 +10216,13 @@ class AddTextLabel(_LabelBox, Op):
         framed = h["frame"] is not None
         lead = ([3] if framed else []) + ([] if h["bg_index"] is None else [33])
         tail = [] if h["restore"] is None else [11]
-        assert [r.wtype for r in recs] == lead + [11] + tail, \
+        # Its own records first; a later op may append its own after them (add_popup_page's
+        # gear, drawn by the last background wholly under it: this label's fill).
+        # Its own records, the restore (if any) last; a later op may add its own between them
+        # (add_popup_page's gear, drawn by the last background wholly under it: this fill).
+        head = lead + [11]
+        assert ([r.wtype for r in recs[:len(head)]] == head
+                and (not tail or (len(recs) > len(head) and recs[-1].wtype == 11))), \
             "the label object holds wtypes %s, not its records" % [r.wtype for r in recs]
         box = [h["x"], h["y"], h["w"], h["h"]]
         if framed:
@@ -13243,7 +13289,9 @@ class AddPopupPage(Op):
       MODE7_INDEX -- a template's colour cell is not below the image's mode-7 index limit.
 
     With `opener`, a 44x38 gear button (the LEVEL Setup button's capsule and gear, no caption) is
-    appended last to the object that paints the background under it (so a switch repainting that
+    appended last to the object that paints the background under it -- before that object's
+    trailing restore record when it has one (an `add_text_label` or `add_rvc_button` host), so it
+    still hands back the state it entered with (so a switch repainting that
     arm repaints the gear too; when that object is a switch arm, the gear draws only while the
     switch selects it, and the compile report says which slot gates it); its touch takes the lowest free ACTION leaf
     (`screenadd.free_action_leaves`) and the leaf is retargeted to the new screen
@@ -13350,7 +13398,8 @@ class AddPopupPage(Op):
         from fireflymcf import popuppage
         x, y = gx, gy
         for _ in range(2):
-            body = popuppage.root_body(data, host, popuppage.gear_records(data, x, y, leaf))
+            body = popuppage.root_body(data, host, popuppage.gear_records(data, x, y, leaf),
+                                       before_restore=True)
             out, edits = relocate.replace_object_records(data, host, body)
             at = popuppage.placed_touch(out, root, leaf)
             if at == (gx, gy):

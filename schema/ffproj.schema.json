@@ -653,7 +653,7 @@
                   },
                   "new": {
                     "type": "string",
-                    "description": "replacement text"
+                    "description": "replacement text; latin-1, a non-ASCII character only same-size and only if the label's font draws it"
                   },
                   "align": {
                     "type": "string",
