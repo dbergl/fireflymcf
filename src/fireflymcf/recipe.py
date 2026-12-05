@@ -83,6 +83,9 @@ class Project:
     # (TICK_CHAIN_FULL). Written only when set, so a project that never raised it serialises as
     # before.
     tick_chain_limit: int | None = None
+    # Keep the pre-0.14 spare display-cell rows (`stockscope.legacy_spare_rows`) so an image
+    # built before the R29-R32 fix still compiles byte for byte. Written only when set.
+    legacy_spare_rows: bool = False
     # The coach's settings (`options.CoachConfig`'s floorplan / options / extra_slots), which a
     # placing op checks what the coach draws against (`resolve_coach`). Unlike `preview` this is
     # build input: it can change what compiles, never a byte. `compile --config` replaces it
@@ -146,10 +149,15 @@ class Project:
                                   or limit < 1):
             raise RecipeError("BAD_PROJECT", "field 'tick_chain_limit' must be a positive "
                               "integer, got %r" % (limit,))
+        legacy = doc.get("legacy_spare_rows", False)
+        if not isinstance(legacy, bool):
+            raise RecipeError("BAD_PROJECT", "field 'legacy_spare_rows' must be true or false, "
+                              "got %r" % (legacy,))
         coach = _check_coach_block(doc.get("coach", {}))
         return cls(base_sha256=doc["base_sha256"], build_name=doc["build_name"], ops=ops,
                    preview=preview, ext_ops=ext_ops, user_op_acceptance=acceptance,
-                   user_op_sources=sources, tick_chain_limit=limit, coach=coach)
+                   user_op_sources=sources, tick_chain_limit=limit,
+                   legacy_spare_rows=legacy, coach=coach)
 
     def to_json(self) -> str:
         doc = {
@@ -168,6 +176,8 @@ class Project:
             doc["user_op_sources"] = self.user_op_sources
         if self.tick_chain_limit is not None:
             doc["tick_chain_limit"] = self.tick_chain_limit
+        if self.legacy_spare_rows:
+            doc["legacy_spare_rows"] = True
         if self.coach:
             doc["coach"] = self.coach
         return json.dumps(doc, indent=2)
@@ -231,6 +241,8 @@ class Ctx:
     # The coach's settings (`resolve_coach`): the recipe's `coach` block or the `--config`
     # override, resolved and validated; None when there are none
     coach: "options.CoachSlots | None" = None
+    # The project's `legacy_spare_rows` (`stockscope.legacy_spare_rows_scope` around each op)
+    legacy_spare_rows: bool = False
     # Attach records a later op moved (`reattach_control`): {(object, child): [destination
     # objects]}. An earlier op's `verify` that asserts the attach is still on `object` reads it,
     # since the move is the recipe's intent, not a regression; the moving op asserts the drawn
@@ -673,7 +685,8 @@ def _verify(o, data: bytes, ctx: Ctx) -> str:
     whole-image state another op may have rewritten, so it is refused as a gate is: a failed
     CompileResult in a build that holds a user op, raised otherwise (`_finish_or_refuse`)."""
     try:
-        with stockscope.stock_scope(getattr(ctx, "stock", None)):
+        with stockscope.stock_scope(getattr(ctx, "stock", None)), \
+                stockscope.legacy_spare_rows_scope(getattr(ctx, "legacy_spare_rows", False)):
             return o.verify(data, ctx)
     except followchannel.FollowChannelError as e:
         raise GateError("HOOK_REFUSED", "%s verify: the per-tick hook does not prove out: %s"
@@ -686,7 +699,8 @@ def _apply(o, data: bytes, ctx: Ctx, limit: int) -> bytes:
     """`o.apply` plus the tick-chain check, with a per-tick hook that does not prove out
     (`FollowChannelError` escaping an op) refused as DETOUR_REFUSED, naming the op."""
     try:
-        with stockscope.stock_scope(getattr(ctx, "stock", None)):
+        with stockscope.stock_scope(getattr(ctx, "stock", None)), \
+                stockscope.legacy_spare_rows_scope(getattr(ctx, "legacy_spare_rows", False)):
             out = o.apply(data, ctx)
     except followchannel.FollowChannelError as e:
         raise RecipeError("DETOUR_REFUSED", "%s: the per-tick hook does not prove out: %s"
@@ -784,7 +798,8 @@ def compile_project(project: Project, stock: bytes, *,
     if errors:
         return CompileResult(False, None, [e.to_json() for e in errors], [], [], firmware=fw)
 
-    ctx = Ctx(stock=stock, edits=[], insertions=[], handles={}, firmware=fw, coach=settings)
+    ctx = Ctx(stock=stock, edits=[], insertions=[], handles={}, firmware=fw, coach=settings,
+              legacy_spare_rows=project.legacy_spare_rows)
     data = stock
     limit = project.effective_tick_chain_limit
     for o in ops:
@@ -798,7 +813,8 @@ def compile_project(project: Project, stock: bytes, *,
 
 
 def _prefix_key(base_hash: str, specs: list, tick_chain_limit: int | None = None,
-                coach: "options.CoachSlots | None" = None) -> str:
+                coach: "options.CoachSlots | None" = None,
+                legacy_spare_rows: bool = False) -> str:
     """A cache key for the state after applying exactly `specs`, in order, to
     `base_hash`'s stock. Keyed on (id, type, params) only — `enabled`/`note` never
     reach here since callers always filter to the enabled list first, and `note` has
@@ -818,6 +834,8 @@ def _prefix_key(base_hash: str, specs: list, tick_chain_limit: int | None = None
         text += "|tick_chain_limit=%d" % tick_chain_limit
     if coach is not None:
         text += "|coach=" + json.dumps([sorted(coach.slots.items()), list(coach.pinned)])
+    if legacy_spare_rows:               # changes which rows an op allocates; unset, key unchanged
+        text += "|legacy_spare_rows"
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -863,14 +881,15 @@ def compile_cached(project: Project, stock: bytes, cache: dict, *,
     start = 0
     data, snap = stock, ([], [], {}, set())
     for i in range(len(enabled), 0, -1):
-        key = _prefix_key(project.base_sha256, enabled[:i], project.tick_chain_limit, settings)
+        key = _prefix_key(project.base_sha256, enabled[:i], project.tick_chain_limit, settings,
+                          project.legacy_spare_rows)
         if key in cache:
             data, snap = cache[key]
             start = i
             break
     ctx = Ctx(stock=stock, edits=list(snap[0]), insertions=list(snap[1]),
              handles=copy.deepcopy(snap[2]), authored_cells=set(snap[3]), firmware=fw,
-             coach=settings)
+             coach=settings, legacy_spare_rows=project.legacy_spare_rows)
 
     limit = project.effective_tick_chain_limit
     for i in range(start, len(enabled)):
@@ -880,7 +899,7 @@ def compile_cached(project: Project, stock: bytes, cache: dict, *,
             e.op_id = e.op_id or ops[i].spec.id
             return CompileResult(False, None, [e.to_json()], [], [], firmware=fw)
         cache[_prefix_key(project.base_sha256, enabled[:i + 1], project.tick_chain_limit,
-                          settings)] = (data, _snapshot(ctx))
+                          settings, project.legacy_spare_rows)] = (data, _snapshot(ctx))
 
     return _finish_or_refuse(project, stock, data, ctx, ops)
 

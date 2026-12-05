@@ -17,6 +17,17 @@ from fireflymcf import container, followchannel, thumb
 
 capstone = pytest.importorskip("capstone")
 
+
+@pytest.fixture(autouse=True)
+def _legacy_rows():
+    """Every blob and address here is the hardware-verified one, built under the pre-0.14 spare
+    rows (latch and display in rows a level fill names). A project with `legacy_spare_rows` still
+    compiles them; the corrected rule (fresh rows) is tested in `test_recipe_ops.py`
+    (`test_pump_feature_writes_no_level_fill_size_row`)."""
+    from fireflymcf import stockscope
+    with stockscope.legacy_spare_rows_scope(True):
+        yield
+
 # Blob layout constants (revised ruling 3 / task brief).
 CODE_ADDR = 0x00259BB4
 ENTRY = CODE_ADDR + 0x18
@@ -776,7 +787,8 @@ def _compile_follow(data: bytes, params: dict):
     import hashlib
     from fireflymcf import recipe
     project = recipe.Project(base_sha256=hashlib.sha256(data).hexdigest(), build_name=None,
-                             ops=[recipe.OpSpec(id="f", type="follow_channel", params=params)])
+                             ops=[recipe.OpSpec(id="f", type="follow_channel", params=params)],
+                             legacy_spare_rows=True)    # the module's pre-0.14 pins
     return recipe.compile_project(project, data)
 
 

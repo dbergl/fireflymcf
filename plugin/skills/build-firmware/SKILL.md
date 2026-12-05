@@ -218,6 +218,12 @@ the 17th refuses with `TICK_CHAIN_FULL`. The panel has no such limit; it is a bu
 work. When a build needs more, tell the owner, then add `"tick_chain_limit": N` at the top level of
 the project (beside `build_name`), with N the count the error names. Don't raise it in advance.
 
+**Projects from before 0.14** allocated display cells from rows a level fill uses as its size (a
+battery fill can draw to the bottom of the screen). From 0.14 those ops grow fresh rows instead,
+and the instances that do report unverified. A pre-0.14 project compiles to new bytes. To rebuild
+the exact image a coach already runs, add `"legacy_spare_rows": true` at the top level, and say
+that build keeps the old rows. Never add it to a new build.
+
 **User ops** (`user:` types) are refused (`USER_OPS`) until `--allow-user-ops` is given, which is
 separate from `--allow-unverified`. Before the first build that runs one, give the owner the risk
 statement word for word, then pass the flag:

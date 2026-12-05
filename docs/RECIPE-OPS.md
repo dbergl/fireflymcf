@@ -302,6 +302,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ### remove_control
 
@@ -750,6 +751,7 @@ Error codes:
 - `NO_FONT_SELECTOR` — font was given but the new caption's R38 selector isn't the expected 0xff inherit byte
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ### add_button_states
 
@@ -1424,6 +1426,7 @@ Error codes:
 - `WIRE_REFUSED` — any other newbutton.retarget_command refusal, OR newbutton.retarget_indicator refusing the target (out-of-range object index, or an object with no wtype-33 indicator record -- e.g. a target that isn't a button shell at all)
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ## GuiCode-growing edits (authored ARM code)
 
@@ -1481,6 +1484,8 @@ Error codes:
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
 - `VARIANT_SETTER_UNKNOWN` — which groups GuiCode drives by number is not known on this image, so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### add_pump_auto_off
 
@@ -1509,6 +1514,8 @@ Error codes:
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
 - `VARIANT_SETTER_UNKNOWN` — which groups GuiCode drives by number is not known on this image, so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
 - `RESERVED_GROUP_UNKNOWN` — the group holding a stock inverter/charger template (DGN 1FFD3h, 1FFC5h) does not locate on this image: none or several (`newbutton.reserved_groups`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### add_register_readout
 
@@ -1653,6 +1660,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### follow_register
 
@@ -1674,6 +1682,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ## G12 section edits
 

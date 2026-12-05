@@ -156,7 +156,8 @@ def test_compile_sidecar_and_json_carry_shifts(tmp_path, stock, capsys):
     proj = tmp_path / "p.ffproj.json"
     proj.write_text(json.dumps(doc))
     out = tmp_path / "mcf-test.bin"
-    assert main(["compile", str(proj), STOCK, "-o", str(out)]) == 0
+    # the pump feature grows fresh rows (GUICODE Finding 96), which no coach has run yet
+    assert main(["compile", str(proj), STOCK, "-o", str(out), "--allow-unverified"]) == 0
     printed = capsys.readouterr().out
     assert "now 12; moved 4 record(s), restyled 0, gone 0, new 0 on roots 5, 39:" in printed
     side = json.loads((tmp_path / "mcf-test.bin.json").read_text())
@@ -164,7 +165,8 @@ def test_compile_sidecar_and_json_carry_shifts(tmp_path, stock, capsys):
     assert side["shifts"]["rr"][0]["dy"] == -29
 
     out2 = tmp_path / "mcf-test2.bin"
-    assert main(["compile", str(proj), STOCK, "-o", str(out2), "--json"]) == 0
+    assert main(["compile", str(proj), STOCK, "-o", str(out2), "--json",
+                 "--allow-unverified"]) == 0
     js = json.loads(capsys.readouterr().out)
     assert js["shifts"] == side["shifts"]
     assert out2.read_bytes() == out.read_bytes()
@@ -182,8 +184,10 @@ def test_the_arm_filter_loses_no_shift(stock, monkeypatch):
     ops, _ = recipe._build_ops(_pump_feature_ops())
     ctx = recipe.Ctx(stock=stock, edits=[], insertions=[], handles={})
     card_page = stock
-    for o in ops:
-        card_page = o.apply(card_page, ctx)
+    from fireflymcf import stockscope
+    with stockscope.stock_scope(stock):          # as `recipe._apply` holds it
+        for o in ops:
+            card_page = o.apply(card_page, ctx)
     # the filter drops arm sets on the card's own page, so the equality below means something
     assert len(real(card_page, [5])) > len(real(card_page, [5], touching=CARD)) >= 1
     monkeypatch.setattr(pagewalk, "switch_arm_sets",

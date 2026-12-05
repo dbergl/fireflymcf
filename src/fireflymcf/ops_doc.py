@@ -735,6 +735,10 @@ def project_schema(registry: dict | None = None) -> dict:
                                  "description": "how many authored per-tick routines the "
                                                 "project may chain (default 16); raise it only "
                                                 "when compile refuses with TICK_CHAIN_FULL"},
+            "legacy_spare_rows": {"type": "boolean",
+                                  "description": "keep the pre-0.14 spare display-cell rows so "
+                                                 "an image built before 0.14 compiles byte for "
+                                                 "byte; new projects leave it unset"},
         },
         "$defs": {"op": {
             "type": "object",

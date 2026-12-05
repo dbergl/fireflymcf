@@ -155,6 +155,13 @@ class WRecord:
     aux_off: int | None = None       # cursor at R18: the R18-R20 register-index bytes start here
     geom_base_off: int | None = None  # cursor at R23: the geometry loop starts here
     r42_off: int | None = None       # cursor at the R42 gate: R42's u16 is (or would be) here
+    # R29-R32: up to four u16 `+0x44BC8` row indices, gated by header byte 2 bits 0x10-0x80, read
+    # in that order. On a level fill (wt 0x21) the row is the run-time size of the fill: object
+    # 440's (13.6 chassis battery) names row 203, whose cell 0x2003A2F8 GuiCode writes every tick
+    # with the empty-pixel count (`strb` at GuiCode 0x24A602); 443's names 207 (0x20039D4C,
+    # 0x24A5E4). A row named here is live even though no colour field or `value_slot` names it.
+    index_slots: list = field(default_factory=list)      # the row indices, read order
+    index_slot_off: list = field(default_factory=list)   # file offset of each, parallel
 
     @property
     def end(self) -> int:
@@ -277,9 +284,12 @@ def decode_record(data: bytes, off: int, loader_r35: bool = False) -> WRecord:
         if (b2 if byte == 2 else b6) & bit:
             geom_off[i] = p[0]
             geom[i] = u16()
-    for bit in (0x10, 0x20, 0x40, 0x80):                      # R29-R32 value/index slots
+    index_slots: list = []
+    index_slot_off: list = []
+    for bit in (0x10, 0x20, 0x40, 0x80):                      # R29-R32 row-index slots
         if b2 & bit:
-            u16()
+            index_slot_off.append(p[0])
+            index_slots.append(u16())
     if b6 & 0x40: u16()                                       # R33-R34
     if b6 & 0x80: u16()
 
@@ -394,7 +404,7 @@ def decode_record(data: bytes, off: int, loader_r35: bool = False) -> WRecord:
                    line_height_adds_font=line_height_adds_font, colors=colors,
                    fmt=fmt, fmt_off=fmt_off,
                    color_off=color_off, aux_off=aux_off, geom_base_off=geom_base_off,
-                   r42_off=r42_off)
+                   r42_off=r42_off, index_slots=index_slots, index_slot_off=index_slot_off)
 
 
 def geom_offset(data: bytes, rec: WRecord, i: int) -> int | None:

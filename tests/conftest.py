@@ -589,3 +589,14 @@ def pytest_runtest_setup(item):
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item, nextitem):
     _CACHE_ACTIVE[0] = False
+
+
+@pytest.fixture
+def legacy_rows():
+    """The pre-0.14 spare display-cell rows (`stockscope.legacy_spare_rows_scope`), for a test
+    that pins a mechanism or an allocation built on them (the hardware-verified blobs, the
+    index/bind/remap mechanics). On every corpus image those rows are level-fill size rows, so
+    the corrected rule leaves none (`GUICODE.md` Finding 96)."""
+    from fireflymcf import stockscope
+    with stockscope.legacy_spare_rows_scope(True):
+        yield

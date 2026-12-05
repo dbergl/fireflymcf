@@ -103,6 +103,7 @@ def test_slot_addr_index_split(mcf_136):
         routinekit.slot_addr(mcf_136, n)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_config_frame_matches_pumpauto(mcf_136):
     cfg = register.resolve_register(mcf_136, dgn="DGN_CONFIG", selector=0xEE)
     pump = register.resolve_register(mcf_136, dgn="DC_DIMMER_STATUS_3", instance=44)

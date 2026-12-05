@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from fireflymcf import guidata, patch, status_map, statusbind as sb, theme
+from fireflymcf import guidata, patch, status_map, statusbind as sb, stockscope, theme
 
 BUILD = "firefly-13.6/mcf.bin"
 
@@ -79,13 +79,47 @@ def test_free_pins_are_g12_outputs_only(data):
     assert not (set(free) & commanded)
 
 
+# The eleven rows the pre-0.14 rule offered on 13.6. Every one is a level fill's size row.
+_OLD_SPARE = [203, 207, 211, 213, 215, 217, 219, 221, 223, 638, 639]
+
+
+def test_a_level_fill_names_its_size_row(data):
+    """R29-R32 are row indices: the chassis battery's fill (object 440) names row 203, whose
+    cell GuiCode writes every tick with the empty-pixel count (`strb` at 0x24A602, literal
+    0x2003A2F8); the house battery's (443) names 207 (0x20039D4C, `strb` at 0x24A5E4)."""
+    gs, _ = guidata.guidata_extent(data)
+    tab = guidata.object_tables(data)[1]
+    cells = status_map.cell_table(data)
+
+    def slots(obj):
+        from fireflymcf import records
+        return [r.index_slots for r in records.object_records(data, gs + tab[obj])
+                if r.index_slots]
+
+    assert slots(440) == [[203]] and cells[203] == 0x2003A2F8
+    assert slots(443) == [[207]] and cells[207] == 0x20039D4C
+    assert slots(1382) == [[638]] and slots(1383) == [[639]]
+
+
 def test_spare_cell_indices_are_referenced_by_no_record(data):
-    """A spare index must be nameable by nothing on screen, or repointing it recolours a widget."""
-    spare = sb.spare_cell_indices(data)
-    assert spare, "expected spare +0x44BC8 indices"
+    """A spare index must be named by nothing on screen: no colour field, no `value_slot` and no
+    R29-R32 size row, or repointing or writing it moves a widget. On 13.6 that leaves none: all
+    eleven rows the old rule offered are level-fill size rows (a battery fill drew to the bottom
+    of the screen on a coach whose op wrote row 203, 2026-11-20)."""
     con = status_map.object_consumers(data)
+    assert set(_OLD_SPARE) <= set(con.index)
+    spare = sb.spare_cell_indices(data)
     for i in spare:
-        assert i not in con.colour and i not in con.vslot
+        assert i not in con.colour and i not in con.vslot and i not in con.index
+    assert spare == []
+
+
+def test_legacy_spare_rows_keeps_the_old_rule(data):
+    """`legacy_spare_rows` (a project built before the fix) still gets the old rows, so its
+    flashed image recompiles byte for byte."""
+    with stockscope.legacy_spare_rows_scope(True):
+        assert sb.spare_cell_indices(data) == _OLD_SPARE
+    assert sb.spare_cell_indices(data) == []
 
 
 def test_state_loads_key_states_by_cmp_value_not_branch_order(data):
@@ -144,6 +178,7 @@ def test_set_filter_instance_refuses_a_non_g12_instance(data):
 # joint 2: the cell table
 # --------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_index_cell_writes_four_bytes_and_makes_the_pin_usable(data):
     b = sb.pin_bindings(data)[17]
     assert b.needs_index, "pin 17 is the bridged-but-unindexed case this covers"
@@ -163,6 +198,7 @@ def test_index_cell_refuses_an_index_a_record_uses(data):
         sb.index_cell(data, used, 0x20039974)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_index_cell_refuses_a_cell_outside_sram(data):
     idx = sb.spare_cell_indices(data)[0]
     with pytest.raises(sb.StatusBindError, match="outside the GuiCode SRAM"):
@@ -231,6 +267,7 @@ def test_bind_pin_on_an_indexed_pin_only_sets_the_colour(data):
 
 
 @pytest.mark.slow
+@pytest.mark.usefixtures("legacy_rows")
 def test_bind_pin_indexes_a_spare_for_an_unindexed_pin(data):
     out, idx, edits = sb.bind_pin(data, 17, off_colour=(65, 81, 163))
     assert idx in sb.spare_cell_indices(data)
@@ -251,6 +288,7 @@ def test_bind_pin_refuses_a_pin_an_existing_control_commands(data):
         sb.bind_pin(data, commanded[0])
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_bind_pin_leaves_a_valid_resealed_image(data):
     out, _idx, _edits = sb.bind_pin(data, 17, off_colour=(65, 81, 163))
     resealed, changed = patch.reseal(out)
@@ -338,6 +376,7 @@ def test_set_extract_mode_refuses_an_out_of_range_var():
 # joint 2b: which type a variable slot has (GuiData, 1 byte)
 # --------------------------------------------------------------------------------------
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_set_variable_type_makes_a_spare_slot_u16():
     """A wtype-8 numeric readout needs a type-3 (u16) slot; every spare index is type
     1 or 2, so the type byte has to be set alongside the pointer."""
@@ -354,6 +393,7 @@ def test_set_variable_type_makes_a_spare_slot_u16():
     assert len(out) == len(data)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_set_variable_type_edits_one_byte_plus_the_checksum():
     data = open("firefly-13.6/mcf.bin", "rb").read()
     spare = sb.spare_cell_indices(data)[0]
@@ -370,6 +410,7 @@ def test_set_variable_type_refuses_a_referenced_index():
         sb.set_variable_type(data, 278, 3)     # the live Time at Stop Volts slot
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_set_variable_type_refuses_an_unknown_type_code():
     data = open("firefly-13.6/mcf.bin", "rb").read()
     spare = sb.spare_cell_indices(data)[0]

@@ -151,6 +151,7 @@ def test_gauge_level_indices_finds_known_pairs_and_excludes_id_tags():
     assert not ({254, 256, 258, 260} & used)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_isolate_cell_never_returns_a_misaligned_address(monkeypatch):
     """Regression test for the `_isolate_cell` alignment bug: an earlier version fell back to
     a free run's own (not necessarily 4-aligned) `start` when the 4-aligned address inside
