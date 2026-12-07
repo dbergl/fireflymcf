@@ -191,16 +191,38 @@ def test_the_flow_neutrality_check_catches_an_absolute_mark(stock):
         "the absolutely-placed mark did not drag Tank Heater, so the defect is not reproduced"
 
 
+def _mark_project(stock, value_slot, legacy):
+    return recipe.Project(base_sha256=hashlib.sha256(stock).hexdigest(), build_name=None,
+                          legacy_spare_rows=legacy,
+                          ops=[recipe.OpSpec(id="m", type="add_corner_mark",
+                                             params={"object": PUMP_BUTTON,
+                                                     "value_slot": value_slot,
+                                                     "dx": 80, "dy": 26, "page_root": HOME_ROOT,
+                                                     "expect": [571, 218], "font": 13,
+                                                     "char": MARK_CHAR,
+                                                     "preview_slots": {str(k): v for k, v
+                                                                       in HOME_SLOTS.items()}})])
+
+
 def test_the_op_refuses_a_character_with_no_glyph(stock):
     """`add_corner_mark` draws a character; it does not install one. Pointed at a code point the
     font falls back on, it must refuse rather than ship the placeholder block in a corner."""
-    p = recipe.Project(base_sha256=hashlib.sha256(stock).hexdigest(), build_name=None,
-                       ops=[recipe.OpSpec(id="m", type="add_corner_mark",
-                                          params={"object": PUMP_BUTTON, "value_slot": 217,
-                                                  "dx": 80, "dy": 26, "page_root": HOME_ROOT,
-                                                  "expect": [571, 218], "font": 13,
-                                                  "char": MARK_CHAR,
-                                                  "preview_slots": {str(k): v for k, v
-                                                                    in HOME_SLOTS.items()}})])
-    r = recipe.compile_project(p, stock)
+    r = recipe.compile_project(_mark_project(stock, 217, legacy=True), stock)
     assert not r.ok and r.errors[0]["code"] == "NO_GLYPH", r.errors
+
+
+def test_the_op_refuses_a_gate_on_a_level_fills_size_row(stock):
+    """Row 217 is a level fill's run-time size row (object 447's R29-R32 field, GUICODE Finding
+    96). Under the pre-0.14 rule `add_pump_auto_off` put its countdown there, so recipes named it
+    by number; without `legacy_spare_rows` the countdown lives on a grown row and nothing of the
+    pump's writes 217, so a mark gated on it never shows (coach, 2026-12-07). Refuse it."""
+    r = recipe.compile_project(_mark_project(stock, 217, legacy=False), stock)
+    assert not r.ok and r.errors[0]["code"] == "GATE_ON_SIZE_ROW", r.errors
+    assert "447" in r.errors[0]["message"] and "gate" in r.errors[0]["message"], r.errors
+
+
+def test_a_legacy_project_may_still_gate_on_the_old_countdown_row(stock):
+    """With `legacy_spare_rows` the countdown IS row 217, so the check stands aside (the
+    build then stops at the missing glyph, as the plain op does)."""
+    r = recipe.compile_project(_mark_project(stock, 217, legacy=True), stock)
+    assert r.errors[0]["code"] != "GATE_ON_SIZE_ROW", r.errors

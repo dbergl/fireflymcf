@@ -12328,6 +12328,13 @@ class AddCornerMark(Op):
       BAD_PARAMS -- neither or both of `gate`/`value_slot`, a malformed `gate`, or a `char` that
               is not exactly one single-byte character
       BAD_REF -- `gate` names an op that has not run, or a field that op's handle does not carry
+      GATE_ON_SIZE_ROW -- the gate cell is a level fill's run-time size row (GUICODE Finding
+              96), the row a pre-0.14 project's pump countdown used; name the cell through
+              `gate` instead. Not raised under `legacy_spare_rows`
+      CELL_TABLE_NO_BOUND, CELL_TABLE_CANDIDATES, CELL_TABLE_BOUND_AMBIGUOUS — the display-cell
+        table does not locate on this image (`celltables.locate`), so the size rows are unknown
+      TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
+        type table does not locate on this image (`celltables.locate`)
       NO_GLYPH -- `font`/`char` resolves to the shared placeholder, i.e. no glyph is installed
       MARK_REFUSED -- `cornermark.add_mark` refused (a duplicate switch on the same cell, a bad
               object index, a record that failed its self-decode, or a relocate gate)
@@ -12416,6 +12423,22 @@ class AddCornerMark(Op):
                     "gate ref %r has no %r handle field; the op it names must run BEFORE this "
                     "one in the project's op list" % (ref, field), op_id=self.spec.id)
             slot = h[field]
+
+        # A level fill's R29-R32 field names its run-time SIZE row, which GuiCode rewrites
+        # every tick (GUICODE Finding 96), so a mark gated on it follows the fill, not a timer.
+        # Under the pre-0.14 rule ops allocated exactly these rows (the pump countdown was row
+        # 217), so recipes name them by number; a project off `legacy_spare_rows` that still
+        # does gates on a row the op it meant no longer writes (coach, 2026-12-07).
+        if not stockscope.legacy_spare_rows():
+            owners = status_map.object_consumers(data).index.get(slot)
+            if owners:
+                raise RecipeError(
+                    "GATE_ON_SIZE_ROW",
+                    "cell %d is the run-time size row of object(s) %s (a level fill's R29-R32 "
+                    "field), not a value an op writes; name the cell by the op that owns it, "
+                    "e.g. gate={'ref': 'pumpauto', 'field': 'countdown_slot'}, or set "
+                    "legacy_spare_rows on a project built under the pre-0.14 rule"
+                    % (slot, ", ".join(str(o) for o in owners)), op_id=self.spec.id)
 
         # The glyph has to be there. `decode_glyph` raises on the shared placeholder, which is
         # exactly the "no glyph installed" case -- so the refusal costs no extra scan.

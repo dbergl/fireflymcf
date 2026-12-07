@@ -871,6 +871,9 @@ Error codes:
 
 - `BAD_PARAMS` — neither or both of `gate`/`value_slot`, a malformed `gate`, or a `char` that is not exactly one single-byte character
 - `BAD_REF` — `gate` names an op that has not run, or a field that op's handle does not carry
+- `GATE_ON_SIZE_ROW` — the gate cell is a level fill's run-time size row (GUICODE Finding 96), the row a pre-0.14 project's pump countdown used; name the cell through `gate` instead. Not raised under `legacy_spare_rows`
+- `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`), so the size rows are unknown
+- `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `NO_GLYPH` — `font`/`char` resolves to the shared placeholder, i.e. no glyph is installed
 - `MARK_REFUSED` — `cornermark.add_mark` refused (a duplicate switch on the same cell, a bad object index, a record that failed its self-decode, or a relocate gate)
 
