@@ -377,6 +377,51 @@ class APS500(Peer):
                    phase=0.5)
 
 
+class ChargeVoltageBms(Peer):
+    """A BMS (source 0x70) with a settable charge voltage, as its firmware's spec describes it
+    (`fireflymcf.bmscv`): status `0FF71` every 2 s (limit, setting, current limit, flags) and once
+    after each `0EF70` "CV" command. It takes 0 (its default, 54.7 V) or 520..570 with bytes 2-5
+    zero, and answers every command with a status, taken or not. `accept=False` refuses every
+    value; `silent=True` stops it sending and answering. `log` is every command it received:
+    `(source address, payload hex)`."""
+
+    sa = 0x70
+    STATUS = 0x0FF71
+    COMMAND = 0x0EF70
+    DEFAULT_TENTHS = 547
+
+    def __init__(self, setting=0, current=-10500, flags=0, accept=True):
+        self.setting, self.current, self.flags = setting, current, flags
+        self.limit = setting or self.DEFAULT_TENTHS
+        self.accept, self.silent, self.log = accept, False, []
+
+    def attach(self, bus):
+        super().attach(bus)
+        self.every(2.0, self._periodic)
+
+    def _status(self):
+        return [0x71, *self.limit.to_bytes(2, "little"), *self.setting.to_bytes(2, "little"),
+                *(self.current & 0xFFFF).to_bytes(2, "little"), self.flags & 0xFF]
+
+    def _periodic(self):
+        if self.silent:
+            return None
+        self.limit = self.setting or self.DEFAULT_TENTHS     # the limit follows within 100 ms
+        return self.STATUS, self._status()
+
+    def on_frame(self, frame):
+        _, dgn, sa = rvc.split_id(frame.can_id)
+        d = bytes(frame.data)
+        if dgn != self.COMMAND or len(d) != 8 or d[:2] != b"CV" or self.silent:
+            return
+        self.log.append((sa, d.hex()))
+        v = int.from_bytes(d[6:8], "big")
+        if self.accept and d[2:6] == bytes(4) and (v == 0 or 520 <= v <= 570):
+            self.setting = v
+            self.flags |= 1
+        self.send(self.STATUS, self._status())             # the ack: new setting, old limit
+
+
 class Timberline(Peer):
     """Elwell Timberline 1.5 hydronic heater controller: water heater, thermostat, circulation
     pump and Elwell's proprietary 1EF65 messages, all instance 1, from source 0x65.

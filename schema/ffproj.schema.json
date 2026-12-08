@@ -106,6 +106,7 @@
                 "add_aes_bms_button_status",
                 "add_alt_reboot",
                 "add_batt_heat_battery_glyph",
+                "add_bms_charge_voltage",
                 "add_bms_duration",
                 "add_button",
                 "add_button_states",
@@ -1262,6 +1263,42 @@
                 },
                 "required": [
                   "batteries"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "add_bms_charge_voltage"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "popup": {
+                    "type": "object",
+                    "description": "{ref: add_popup_page op id}"
+                  },
+                  "status": {
+                    "type": "object",
+                    "description": "{limit, setting, current, flags}: each {ref: an append_filter op on DGN 0FF71}"
+                  },
+                  "caption": {
+                    "type": "string",
+                    "default": "Charge Voltage",
+                    "description": "the stepper row's caption"
+                  }
+                },
+                "required": [
+                  "popup",
+                  "status"
                 ]
               }
             }
