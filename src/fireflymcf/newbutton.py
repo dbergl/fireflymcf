@@ -174,7 +174,7 @@ class VariantSetterUnknown(ValueError):
     LCD did not prove that cell's function the ungated variant writer
     (`lcdgroups.host_writer`), or a use of the cell did not resolve: a deref that reaches no
     `blx` of its register, a call whose `r0` is not a constant, another store to the cell, a
-    use other than a deref, or a `ldr.w`/`movw`+`movt` form of it the scan does not follow."""
+    use other than a deref, or a `movw`+`movt` form of it the scan does not follow."""
     code = "VARIANT_SETTER_UNKNOWN"
 
 
@@ -189,7 +189,7 @@ class SetterCall:
 @dataclass(frozen=True)
 class SetterScan:
     cell: int
-    n_literal_loads: int  # `ldr rN,[pc,#]` of the cell in the decode the walk runs on
+    n_literal_loads: int  # `ldr`/`ldr.w rN,[pc,#]` of the cell in the decode the walk runs on
     n_raw_loads: int    # the same by a raw halfword scan (0x48xx and ldr.w): must agree
     n_derefs: int
     n_calls: int        # == n_derefs by construction (an unresolved deref refuses)
@@ -249,9 +249,9 @@ def setter_calls(data: bytes) -> SetterScan:
     `ldr rN,[pc,#]` (`0x48xx`) whose pool word is the cell must count exactly the loads the
     resyncing decode saw (`n_raw_loads == n_literal_loads`), so no load hides inside an
     instruction the decode misaligned on; the census also counts 32-bit `ldr.w Rt,[pc,#imm]`
-    (`0xF8DF`/`0xF85F`), which the decode refuses wherever it sees one. **Assumption:** the
-    cell is reached only by a pc-relative literal load of its own pool word (or `movw`/`movt`,
-    refused). A base-plus-offset load through a neighbouring pool word (a pool word holding
+    (`0xF8DF`/`0xF85F`), which the decode walks like the 16-bit form (authored routines
+    assembled with wide literals use it). **Assumption:** the cell is reached only by a
+    pc-relative literal load of its own pool word (or `movw`/`movt`, refused). A base-plus-offset load through a neighbouring pool word (a pool word holding
     `cell - 8`, then `ldr r1,[r0,#8]`) is invisible to the census and the walk; none is known.
 
     While the cell is live, a conditional write of its register does not end the walk (the
@@ -259,8 +259,8 @@ def setter_calls(data: bytes) -> SetterScan:
     indirect transfer (`tbb`/`tbh`, `bx rX`, a write to `pc`) refuses: the paths past it are not
     followed.
 
-    The cell's only other use allowed is the one store (entry0's copy). A `ldr.w` or
-    `movw`/`movt` of the cell is counted and refused, since the sweep does not follow those.
+    The cell's only other use allowed is the one store (entry0's copy). A `movw`/`movt` of the
+    cell is refused, since the sweep does not follow it.
     On 13.6: 76 loads, 105 derefs, 105 calls, 49 groups; 14.7 86/113/113, 47 groups; 11.23
     90 calls, 39 groups (2026-11-08)."""
     from . import followchannel, hooklocate, lcdgroups
@@ -398,7 +398,9 @@ def _setter_calls(data: bytes, cell: int, writer, load_window: int, call_window:
         lit = _LIT_RE.fullmatch(i.op_str) if i.mnemonic.startswith("ldr") else None
         if not lit or pool(i, lit.group(2)) != cell:
             continue
-        if i.mnemonic != "ldr" or i.size != 2:
+        # `ldr.w rN,[pc,#±imm12]` is the same load (Align(pc, 4) ± imm, as `pool` computes):
+        # authored routines assembled with wide literals use it (`add_button_states`).
+        if i.mnemonic not in ("ldr", "ldr.w"):
             raise VariantSetterUnknown(
                 f"{i.address:#x} loads the setter cell {cell:#x} with {i.mnemonic}, a form the "
                 f"scan does not follow")
@@ -468,8 +470,8 @@ def _setter_calls(data: bytes, cell: int, writer, load_window: int, call_window:
             f"{len(stored)} stores to the setter cell {cell:#x} "
             f"({[hex(a) for a in sorted(stored)]}); entry0's copy should be the only one")
     # The census counts both literal-load encodings at every halfword: `ldr rN,[pc,#imm8*4]`
-    # (`0x48xx`) and `ldr.w Rt,[pc,#±imm12]` (`0xF8DF`/`0xF85F`). The decode refuses any `ldr.w`
-    # it sees, so a 32-bit one found here was hidden from it and fails the comparison.
+    # (`0x48xx`) and `ldr.w Rt,[pc,#±imm12]` (`0xF8DF`/`0xF85F`). The decode walks both, so a
+    # load found here and not there was hidden from it and fails the comparison.
     raw = 0
     for pc in range(0, len(img) - 1, 2):
         h = img[pc] | (img[pc + 1] << 8)
@@ -483,7 +485,7 @@ def _setter_calls(data: bytes, cell: int, writer, load_window: int, call_window:
     if raw != n_loads:
         raise VariantSetterUnknown(
             f"a raw halfword scan finds {raw} pc-relative loads of the setter cell {cell:#x} "
-            f"and the decode {n_loads} `ldr rN,[pc,#]`; a load the decode does not see is not "
+            f"and the decode {n_loads}; a load the decode does not see is not "
             f"walked")
     calls.sort(key=lambda c: c.deref)
     return SetterScan(cell, n_loads, raw, len(derefs), len(calls), tuple(calls), writer)

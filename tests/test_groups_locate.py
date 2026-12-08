@@ -601,3 +601,29 @@ def test_the_derived_bridge_follows_the_g12_on_14_7(mcf_147, monkeypatch):
     monkeypatch.setattr(status_map, "derived_bridge", lambda _d: {})
     with pytest.raises(AssertionError, match="not bridged"):
         _bridge_follows_the_g12(s, mcf_147, EMU_PINS_147[:1])
+
+
+def test_an_appended_routine_that_loads_the_setter_with_ldr_w_is_followed(mcf_136):
+    """An authored tick routine assembled with wide literals (`add_button_states`'s cycle
+    routine: `ldr.w r3,=setter; ldr r3,[r3]; movs r0,#g; blx r3`) is an ordinary setter call.
+    The scan must report its group, not refuse the image: refusing left every later group
+    allocation in a build that carries one with VARIANT_SETTER_UNKNOWN (2026-12-07)."""
+    from fireflymcf import hooklocate, routinekit, thumb
+    cell = hooklocate.host_api_cells(mcf_136)[0x04]
+    group = next(g for g in range(1, 200) if g not in newbutton.guicode_selected_groups(mcf_136))
+    _d, plan = routinekit.tick_install_plan(mcf_136)
+    r = thumb.Routine({"setter": cell}, wide_literals=True)
+    routinekit.emit_prologue(r)
+    r.ldr_lit(3, "setter")
+    r.emit(2, lambda h, s: (thumb.ldr_imm(3, 3, 0), "ldr r3, [r3]"))
+    r.emit(2, lambda h, s: (thumb.movs_imm(1, 0), "movs r1, #0"))
+    r.emit(2, lambda h, s: (thumb.movs_imm(0, group), f"movs r0, {thumb.imm_text(group)}"))
+    r.emit(2, lambda h, s: (thumb.blx_reg(3), "blx r3"))
+    routinekit.emit_tail(r, plan.tail_target)
+    blob, entry = routinekit.assemble_tick(r, plan.code_load_addr)
+    out, _inst = routinekit.install_tick_routine(mcf_136, blob, entry, "ldr.w setter call",
+                                                 code_load_addr=plan.code_load_addr,
+                                                 tail_target=plan.tail_target)
+    s = newbutton.setter_calls(out)
+    assert group in s.groups
+    assert s.n_literal_loads == s.n_raw_loads == newbutton.setter_calls(mcf_136).n_raw_loads + 1
