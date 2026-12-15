@@ -32,6 +32,7 @@ def _claimed_image(stock: bytes) -> bytes:
     return sealed
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_tier_1_types_the_cell_to_a_width_2_readout(stock):
     """`FUN_00257BFC` copies the +0x4492C type byte into render state and `FUN_00251E38` uses
     it as the READ WIDTH (docs/GUICODE.md, sramreach._cell_widths), so a width-2 readout on
@@ -53,6 +54,7 @@ def test_tier_1_types_the_cell_to_a_width_2_readout(stock):
     assert diffs and diffs == touched
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_tier_1_leaves_stock_untouched_for_a_width_1_readout(stock):
     """211 is already typed 1 -- the width-1 target -- so a width-1 readout changes nothing."""
     out, cell, edits = readout.allocate_display_cell(stock, 1)
@@ -60,6 +62,7 @@ def test_tier_1_leaves_stock_untouched_for_a_width_1_readout(stock):
     assert out == stock and edits == []
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_tier_2_gives_a_byte_readout_an_odd_spare_cell_when_no_halfword_is_left(stock):
     img = _claimed_image(stock)
     with pytest.raises(followchannel.FollowChannelError):
@@ -79,6 +82,7 @@ def test_tier_2_gives_a_byte_readout_an_odd_spare_cell_when_no_halfword_is_left(
     assert out == img and edits == []
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_tier_3_points_a_spare_index_at_free_sram_and_types_it(stock):
     img = _claimed_image(stock)
     out, cell, edits = readout.allocate_display_cell(img, 2)
@@ -91,6 +95,7 @@ def test_tier_3_points_a_spare_index_at_free_sram_and_types_it(stock):
     assert len(edits) >= 2 and out != img
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_tier_3_refuses_clearly_when_no_spare_index_is_left(stock, monkeypatch):
     """Fix round item 7: the old tier-3 loop (`for idx in spare: ... return`) returned
     unconditionally on the first iteration, so an EMPTY `spare` fell through silently -- it
@@ -105,12 +110,30 @@ def test_tier_3_refuses_clearly_when_no_spare_index_is_left(stock, monkeypatch):
     assert "spare index" in str(e.value)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_allocation_refuses_when_nothing_fits(stock, monkeypatch):
     img = _claimed_image(stock)
     monkeypatch.setattr(sramreach, "free_runs", lambda data, min_bytes=8, **kw: [])
     with pytest.raises(readout.ReadoutError) as e:
         readout.allocate_display_cell(img, 2)
     assert "NO_DISPLAY_CELL" in str(e.value)
+
+
+@pytest.mark.parametrize("width", [1, 2])
+def test_no_spare_row_grows_a_fresh_one(stock, width):
+    """On stock 13.6 no row is spare (every one the old rule offered is a level fill's size
+    row), so a readout gets a freshly grown row past the stock table, typed for its width,
+    over SRAM nothing reaches."""
+    from fireflymcf import celltables, guidata
+    assert statusbind.spare_cell_indices(stock) == []
+    out, cell, edits = readout.allocate_display_cell(stock, width)
+    assert cell.fresh and cell.width == width
+    assert cell.slot >= celltables.row_count(stock)
+    assert status_map.cell_table(out)[cell.slot] == cell.addr
+    assert not sramreach.is_referenced(stock, cell.addr, width)
+    gs, _ = guidata.guidata_extent(out)
+    assert out[gs + celltables.type_table_off(out) + cell.slot] == readout._TYPE_FOR_WIDTH[width]
+    assert edits
 
 
 def test_allocation_rejects_a_bad_width(stock):

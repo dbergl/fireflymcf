@@ -10,6 +10,8 @@ from fireflymcf import container, coverage, guidata, insert, patch, records, rel
 from fireflymcf import render, statusbind
 from fireflymcf import layout, optionrow
 
+pytestmark = pytest.mark.usefixtures("legacy_rows")   # pins the pre-0.14 spare rows
+
 # The stock Heat Pump OPTIONS row on object 46: switch=rec6 (wtype-6, child 394, value_slot
 # 107, count 3), label=rec7 (wtype-11 '   Heat Pump'), touch=rec8 (wtype-12). The switch's
 # three candidate arms are objects 394/395/396 (match values 0/1/2), so value 0 draws the

@@ -68,6 +68,7 @@ A project file (`*.ffproj.json`) is an ordered list of ops. `fireflymcf compile`
 | [`add_aes_bms_button_status`](#add_aes_bms_button_status) | structural | Light a BMS command button (an add_aes_batt_heat instance) from one bit of the 0x18FF7070 field the heater status already receives: blue while clear, cyan while set. One-source bitcombine fold into a fresh cell, one two-arm whole-button switch. | Flashed 2026-10-15 (Ignore Alarms): the button draws; its bit status and whether the BMS honours the command are not yet coach-checked. | **no** | 13.6 (unverified) |
 | [`add_alt_reboot`](#add_alt_reboot) | structural | Add a "REBOOT APS-500" button beside CLEAR EEPROM on the ALTERNATOR SYSTEM page: a 3-second hold sends the RV-C `GENERAL_RESET` reboot (`0x17F80`) to the APS-500 at SA `0x80`; a tap sends nothing. | Coach-verified 2026-10-05: a 3-s hold sends one `GENERAL_RESET` and the APS-500 reboots. | yes | 13.6 |
 | [`add_batt_heat_battery_glyph`](#add_batt_heat_battery_glyph) | structural | Show the battery heater contactor on the House battery icons: a white wavy-lines glyph in the bottom-right corner while the contactor is closed, with the voltage number raised 11 px in every state. Each battery becomes one switch on the Batt Heat state cell over four whole-battery arms. | Flashed 2026-09-26 (glyph verified); style `outline` verified 2026-10-10. | yes | 13.6 |
+| [`add_bms_charge_voltage`](#add_bms_charge_voltage) | structural | A settable BMS charge voltage on an `add_popup_page` dialog: a stepper (52.0-57.0 V in 0.1 V steps), Default (the BMS's own 54.7 V, sent as 0) and Set, the only control that sends (`43 56 00 00 00 00 HH LL` on `0EF70` to SA 0x70), with the BMS's `0FF71` report below: setting, active limit, charge-current limit (amps or Stopped) and Full. The buttons' groups each hold one binding with an empty phase mask; a per-tick routine reads their gesture phases, holds the value, re-checks it is 0 or 520..570 before it builds the frame, and turns the value red when the BMS's next report does not show what was sent. With no report for 10 s the fields draw dashes and the buttons do nothing. | Coach-verified 2026-12-07 (owner): flashed, and the page behaves as designed; Set at 57.0 V sent the command and the BMS reported 57.0 V as its setting and its active limit. Emulated 2026-12-07 on 13.6 against a simulated BMS (`emu.peers.ChargeVoltageBms`): only Set sends, the frame carries the stepper's value, the stepper stops at both ends, a refused value turns red after 3 s, and a silent BMS gives dashes. The routine's bytes run in Unicorn for every stored value: Set sends only 0 or 520..570. | yes | 13.6 |
 | [`add_bms_duration`](#add_bms_duration) | structural | Settable BMS durations: two minute steppers (5-60, step 5) in an `add_popup_page` dialog set how long the Battery Heater and Ignore Alarms holds run. Both live in G12 config cell `0x72`, which one byte of the G12 boot list now sweeps in place of a duplicate `0xE8` record. A per-tick routine clamps the cell, feeds the readouts and sends each button's start frame with the chosen minutes on the tick its hold registers. The buttons' fixed held-phase bindings are switched off; their tap stops stay. | Coach-verified 2026-11-14 (owner, `BUS-BASELINE.md` PC.71): the G12 sweeps `0x72` and `0xE8` once each, a hold sends the shown minutes once, a tap sends one stop, a change mid-run sends nothing, and the setting survives a G12 load and a power cycle. The image's G12 section must be loaded too (the loader's G12 row), or `0x72` is never swept. | yes | 13.6 |
 | [`add_button`](#add_button) | structural | Add a boxed button wired to a G12 pin, on HOME or, with `at`, at a free spot on any page: status cell bound, command group allocated on the target channel. | Flashed 2026-08-17. On 14.7, emulated 2026-11-09 (HOME, pin 15): the button draws only once the pin's first status arrives, and a tap sends one `1FEDB` toggle. Under the emulator's configuration it changes no pixel outside its box; with slot 102 = 1 the default spot covers the Star Link button and its touch region (reported, 2026-11-09; with the coach's settings naming slot 102 = 1 it refuses). On 14.7 slots 11 (the battery card), 12 and 319 are derived from the options where 14.7's routine is located (`GUICODE.md` Finding 92); settings that name no generator mode mean none (2026-11-11): slot 33 is derived 0 and slots 11 and 12 follow (11 = 3 whenever Lithionics, slot 105, is on, which the routine tests first), so a coach with AGS or AES must name its mode for those arms to be checked. A 14.7 add_button compile needs `--allow-unverified`, the op being emulated there, not hardware-verified. The placement gate checks the arms the coach's settings draw when the build has them, and every arm of a switch they leave out, one switch at a time (2026-11-09: all 6,336 combinations at the 13.6 default spot under the reference coach's settings found no overlap the per-switch check misses). A slot the settings name is taken as stated, a live one too (the sidecar's `coach` lists those as `pinned`); derived slots (13.6's 37, 6, 7 and 453, 14.7's 33, 11, 12 and 319) are added only on an image that carries their routine byte for byte; elsewhere a switch they would drive is unnamed until the settings name its slot. Refuses on 11.23 (`UNSUPPORTED_FIRMWARE`); the image has no button template form, so with the firmware gate bypassed it refuses `GRAMMAR`. | yes | 13.6, 14.7 (unverified, emulated) |
 | [`add_button_states`](#add_button_states) | structural | Show which of N states a unit reports on a button and, on a cycle button, make a tap send the next one: one per-tick statusfold routine tries each entry's states (each a masked, shifted slot equal to a value or within a range; stale never matches) in check order into its own fresh cell (unknown = N; + N+1 while `lit_when` fails), and sets a cycle's variant to the state after it; each button's static body becomes one enrolled wtype-6 switch over whole-button arms, each with its state's caption, glyph and colour; refused if anything else on the page would change in any arm. | UNVERIFIED. Emulated 2026-11-05: each tap sends the state after the reported one, the unknown state's with no report, and each state draws its own arm. Bench check: candump at each reported state, photo per state. On 14.7, emulated 2026-11-08 (a two-state cycle): each reported state draws its arm in the button's box only and sets the variant to the next state, which a tap sends; stale draws the unknown state. | **no** | 13.6 (unverified), 14.7 (unverified, emulated) |
@@ -302,6 +303,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ### remove_control
 
@@ -679,6 +681,38 @@ Error codes:
 - `NO_TEMPLATE` — a frozen record template cannot be used on this image (`donors`): no stock record witnesses its form, or a font slot is missing or cannot draw the text.
 - `MODE7_INDEX` — a mode-7 colour index at or above the image's decoder bound (`donors.mode7_index_limit`: 664 on 13.6, 504 on 14.7).
 
+### add_bms_charge_voltage
+
+A settable BMS charge voltage on an `add_popup_page` dialog: a stepper (52.0-57.0 V in 0.1 V steps), Default (the BMS's own 54.7 V, sent as 0) and Set, the only control that sends (`43 56 00 00 00 00 HH LL` on `0EF70` to SA 0x70), with the BMS's `0FF71` report below: setting, active limit, charge-current limit (amps or Stopped) and Full. The buttons' groups each hold one binding with an empty phase mask; a per-tick routine reads their gesture phases, holds the value, re-checks it is 0 or 520..570 before it builds the frame, and turns the value red when the BMS's next report does not show what was sent. With no report for 10 s the fields draw dashes and the buttons do nothing.
+
+- **Hardware status:** Coach-verified 2026-12-07 (owner): flashed, and the page behaves as designed; Set at 57.0 V sent the command and the BMS reported 57.0 V as its setting and its active limit. Emulated 2026-12-07 on 13.6 against a simulated BMS (`emu.peers.ChargeVoltageBms`): only Set sends, the frame carries the stepper's value, the stepper stops at both ends, a refused value turns red after 3 s, and a silent BMS gives dashes. The routine's bytes run in Unicorn for every stored value: Set sends only 0 or 520..570.
+- **Proof:** `src/fireflymcf/bmscv.py`; `CONTROL-BEHAVIOR.md` sections 2-3 (the gesture phases the routine reads, the phase mask the inert binding clears)
+- **Implementation:** `recipe_ops.AddBmsChargeVoltage`
+
+| parameter | type | required | default | meaning |
+|---|---|---|---|---|
+| `popup` | object | yes |  | {ref: add_popup_page op id} |
+| `status` | object | yes |  | {limit, setting, current, flags}: each {ref: an append_filter op on DGN 0FF71} |
+| `caption` | string |  | "Charge Voltage" | the stepper row's caption |
+
+Error codes:
+
+- `BAD_REF` — `popup` or a `status` entry is not an earlier op of the right type.
+- `NO_GROUP` — fewer than four free group slots, or the binding table cannot grow.
+- `NO_DONOR` — stock group 103 is not the arrow whose prefix the buttons copy.
+- `ROWS_REFUSED` — a row does not fit, or the popup's root cannot take the records.
+- `READOUT_REFUSED` — a display cell, the scratch or the routine could not be resolved. GROW_REFUSED / DETOUR_REFUSED -- GuiCode could not be grown or the hook was not as planned.
+- `NO_SRAM` — no free SRAM run for one of the routine's two 8-byte scratch blocks (`routinekit.fresh_sram`).
+- `GRAMMAR` — the image's record grammar is not proven 13.6's (`grammar.prove`), or a template's wtype is not drawn by a proven renderer arm (`donors`).
+- `NO_TEMPLATE` — a frozen record template cannot be used on this image (`donors`).
+- `MODE7_INDEX` — a mode-7 colour index at or above the image's decoder bound (`donors.mode7_index_limit`).
+- `VARIANT_SETTER_UNKNOWN` — which groups GuiCode drives by number is not known on this image (`newbutton.guicode_selected_groups`)
+- `RESERVED_GROUP_UNKNOWN` — the group holding a stock inverter/charger template does not locate on this image (`newbutton.reserved_groups`)
+- `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
+- `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — the display-cell table cannot be grown on this image (`tablegrow.cell_table_bound_sites`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
+
 ### add_bms_duration
 
 Settable BMS durations: two minute steppers (5-60, step 5) in an `add_popup_page` dialog set how long the Battery Heater and Ignore Alarms holds run. Both live in G12 config cell `0x72`, which one byte of the G12 boot list now sweeps in place of a duplicate `0xE8` record. A per-tick routine clamps the cell, feeds the readouts and sends each button's start frame with the chosen minutes on the tick its hold registers. The buttons' fixed held-phase bindings are switched off; their tap stops stay.
@@ -750,6 +784,7 @@ Error codes:
 - `NO_FONT_SELECTOR` — font was given but the new caption's R38 selector isn't the expected 0xff inherit byte
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ### add_button_states
 
@@ -869,6 +904,9 @@ Error codes:
 
 - `BAD_PARAMS` — neither or both of `gate`/`value_slot`, a malformed `gate`, or a `char` that is not exactly one single-byte character
 - `BAD_REF` — `gate` names an op that has not run, or a field that op's handle does not carry
+- `GATE_ON_SIZE_ROW` — the gate cell is a level fill's run-time size row (GUICODE Finding 96), the row a pre-0.14 project's pump countdown used; name the cell through `gate` instead. Not raised under `legacy_spare_rows`
+- `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`), so the size rows are unknown
+- `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `NO_GLYPH` — `font`/`char` resolves to the shared placeholder, i.e. no glyph is installed
 - `MARK_REFUSED` — `cornermark.add_mark` refused (a duplicate switch on the same cell, a bad object index, a record that failed its self-decode, or a relocate gate)
 
@@ -1424,6 +1462,7 @@ Error codes:
 - `WIRE_REFUSED` — any other newbutton.retarget_command refusal, OR newbutton.retarget_indicator refusing the target (out-of-range object index, or an object with no wtype-33 indicator record -- e.g. a target that isn't a button shell at all)
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
 ## GuiCode-growing edits (authored ARM code)
 
@@ -1481,6 +1520,8 @@ Error codes:
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
 - `VARIANT_SETTER_UNKNOWN` — which groups GuiCode drives by number is not known on this image, so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### add_pump_auto_off
 
@@ -1509,6 +1550,8 @@ Error codes:
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
 - `VARIANT_SETTER_UNKNOWN` — which groups GuiCode drives by number is not known on this image, so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
 - `RESERVED_GROUP_UNKNOWN` — the group holding a stock inverter/charger template (DGN 1FFD3h, 1FFC5h) does not locate on this image: none or several (`newbutton.reserved_groups`)
+- `CELL_TABLE_BOUND_FORM`, `CELL_TABLE_BOUND_SITES` — no stock row is spare, so a row is grown, and the display-cell table cannot be grown on this image: a bound compare the grow cannot rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### add_register_readout
 
@@ -1653,6 +1696,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ### follow_register
 
@@ -1674,6 +1718,7 @@ Error codes:
 - `CELL_TABLE_NO_BOUND`, `CELL_TABLE_CANDIDATES`, `CELL_TABLE_BOUND_AMBIGUOUS` — the display-cell table does not locate on this image (`celltables.locate`)
 - `TYPE_TABLE_CANDIDATES`, `CELL_TABLE_ADJACENCY`, `TYPE_TABLE_DISAGREES` — the display-cell table's type table does not locate on this image (`celltables.locate`)
 - `SPARE_ROWS_UNKNOWN` — the stock image's display-cell table was itself grown, so which of its rows are spare is not known (`statusbind.spare_cell_indices`)
+- `RENDER_STATE_BASES`, `CELL_AREA_NO_CEILING`, `CELL_OUTSIDE_AREA` — no stock row is spare, so the cell is taken from free SRAM, and the render state or the free SRAM cell area does not prove out on this image (`sramreach`)
 
 ## G12 section edits
 

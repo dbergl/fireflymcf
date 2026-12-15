@@ -39,7 +39,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-from . import celltables, config, guidata, register, statusbind, statusjoin, theme, thumb
+from . import (celltables, config, guidata, register, statusbind, statusjoin, stockscope, theme,
+               thumb)
 
 # DEPRECATED 13.6 values, kept for tests and for the 13.6-only display bridge. Nothing here
 # locates with them: the hook, its chain, the stock callee and the append point are located from
@@ -352,6 +353,8 @@ def _scan_latch_cell(data: bytes) -> int:
     gs, _ = guidata.guidata_extent(data)
     spares = statusbind.spare_cell_indices(data)
     if not spares:
+        if not stockscope.legacy_spare_rows():
+            return _free_latch_halfword(data)
         raise FollowChannelError("no spare +0x44BC8 cell to use as the edge latch")
     sec = theme.guicode_section(data)
     section = data[sec.offset:sec.offset + sec.length]
@@ -369,6 +372,33 @@ def _scan_latch_cell(data: bytes) -> int:
     raise FollowChannelError(
         "no 2-aligned spare +0x44BC8 cell with both halfword bytes in SRAM and GuiCode-"
         "unreferenced; refusing to latch into firmware-live working memory")
+
+
+def _free_latch_halfword(data: bytes) -> int:
+    """A 2-aligned SRAM halfword nothing reaches (`sramreach.free_runs`), for the edge latch when
+    no display-cell row is spare. The latch is the routine's own memory, which no widget reads, so
+    it needs no table row: it only has to be unreached, and the routine's own literal reaches it
+    once appended, so the next op's scan skips it."""
+    from . import sramreach   # local import: sramreach -> status_map -> ... -> followchannel
+    for start, length in sramreach.free_runs(data, min_bytes=2):
+        addr = (start + 1) & ~1
+        if addr + 2 <= start + length:
+            return addr
+    raise FollowChannelError("no spare +0x44BC8 cell and no free SRAM halfword for the edge latch")
+
+
+def fresh_display_cells(data: bytes, n: int, vtype: int = 1) -> tuple[bytes, list, list]:
+    """`n` display cells a widget may read and a routine may write, each a freshly GROWN
+    `+0x44BC8` row (`readout.allocate_fresh_cells`) over a private, 4-aligned SRAM halfword, typed
+    `vtype` (1, a byte, as the stock rows the old scan handed out were). The path when no stock row
+    is spare. Returns `(image, [(slot, addr), ...], edits)`; the caller adds each slot to
+    `ctx.authored_cells`."""
+    from . import readout     # local import: readout imports this module
+    try:
+        out, cells, edits = readout.allocate_fresh_cells(data, [(2, vtype)] * n)
+    except readout.ReadoutError as e:
+        raise FollowChannelError(str(e)) from e
+    return out, [(c.slot, c.addr) for c in cells], edits
 
 
 # How far the walk follows a chain before it calls it runaway. Not a budget (that is the
@@ -456,7 +486,8 @@ def resolve(data: bytes, watch_channel: int, target_channel: int, on_level: int,
             gate_slot_selector: int | None = None, gate_on_value: int = 1,
             gate_mask: int = 0xFFFF,
             variant_group: int | None = None, alloc_display: bool = False, *,
-            stock: bytes | None = None) -> FollowPlan:
+            stock: bytes | None = None,
+            display: "tuple[int, int] | None" = None) -> FollowPlan:
     """Derive every address the follower needs from `data`, or raise `FollowChannelError`.
 
     `data` is the full MCF container. `watch_channel`/`target_channel` are G12 output instances;
@@ -528,7 +559,9 @@ def resolve(data: bytes, watch_channel: int, target_channel: int, on_level: int,
     # cell; `build`'s bridge block writes the gate's live on/off flag (0/1) into it every tick.
     display_addr = None
     display_slot = None
-    if alloc_display:
+    if alloc_display and display is not None:
+        display_slot, display_addr = display      # a row the caller grew (`fresh_display_cells`)
+    elif alloc_display:
         gs, _ = guidata.guidata_extent(data)
         spares = statusbind.spare_cell_indices(data)
         sec = theme.guicode_section(data)

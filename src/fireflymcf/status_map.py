@@ -224,6 +224,8 @@ def _cell_to_indices(table: list[int]) -> dict[int, list[int]]:
 class Consumers:
     colour: dict[int, list[int]] = field(default_factory=dict)   # table idx -> objects (mode6/7)
     vslot: dict[int, list[int]] = field(default_factory=dict)    # table idx -> objects (value_slot)
+    index: dict[int, list[int]] = field(default_factory=dict)    # table idx -> objects (R29-R32
+                                                                 # row-index slot, e.g. a fill's size)
 
 
 def _scan_table_consumers(data: bytes, gs: int, table: list[int], con: Consumers,
@@ -246,6 +248,9 @@ def _scan_table_consumers(data: bytes, gs: int, table: list[int], con: Consumers
                 if len(entry) > 2 and entry[1] in (6, 7) and isinstance(entry[2], int) \
                         and 0 <= entry[2] < rows:
                     con.colour.setdefault(entry[2], []).append(obj)
+            for idx in (getattr(r, "index_slots", None) or []):
+                if 0 <= idx < rows:
+                    con.index.setdefault(idx, []).append(obj)
 
 
 def object_consumers(data: bytes) -> Consumers:
@@ -264,13 +269,14 @@ def object_consumers(data: bytes) -> Consumers:
     con = Consumers()
     _scan_table_consumers(data, gs, guidata.object_tables(data)[1], con,
                           celltables.row_count(data))
-    for d in (con.colour, con.vslot):
+    for d in (con.colour, con.vslot, con.index):
         for k in d:
             d[k] = sorted(set(d[k]))
     return con
 
 
-def foreign_table_refs(data: bytes, cells: "set[int]") -> dict[int, list[tuple[int, int]]]:
+def foreign_table_refs(data: bytes, cells: "set[int]", index_slots: bool = True
+                       ) -> dict[int, list[tuple[int, int]]]:
     """For each cell index in `cells`, the `(table_index, object_index)` of any object in object
     tables 0, 2 or 3 that references it as a mode-6/7 colour or a `value_slot`.
 
@@ -306,6 +312,8 @@ def foreign_table_refs(data: bytes, cells: "set[int]") -> dict[int, list[tuple[i
                 for entry in (getattr(r, "colors", None) or []):
                     if len(entry) > 2 and entry[1] in (6, 7) and entry[2] in cells:
                         refs.append(entry[2])
+                if index_slots:     # False: the pre-0.14 rule (`stockscope.legacy_spare_rows`)
+                    refs += [i for i in (getattr(r, "index_slots", None) or []) if i in cells]
                 for idx in refs:
                     out.setdefault(idx, []).append((ti, obj))
     return out
@@ -328,7 +336,7 @@ def all_table_cell_consumers(data: bytes) -> set[int]:
     rows = celltables.row_count(data)
     for table in guidata.object_tables(data):
         _scan_table_consumers(data, gs, table, con, rows)
-    return set(con.colour) | set(con.vslot)
+    return set(con.colour) | set(con.vslot) | set(con.index)
 
 
 @dataclass

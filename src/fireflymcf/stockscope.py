@@ -33,3 +33,30 @@ def stock_image(data: bytes) -> bytes:
     """The recipe's stock inside `stock_scope`, else `data` itself."""
     stock = _STOCK_IMAGE.get()
     return bytes(data) if stock is None else stock
+
+
+# --- the pre-0.14 spare-row rule, for a recipe whose flashed image must still reproduce ----------
+#
+# Before 0.14 `statusbind.spare_cell_indices` counted only colour fields and `value_slot`s, and
+# offered rows a record names through its R29-R32 row-index slots (a level fill's size) as spare:
+# on 13.6 all eleven it offered (203, 207, 211-223, 638, 639) are such rows. A project with
+# `legacy_spare_rows: true` keeps that rule so an image already on a coach compiles byte for byte;
+# every other compile uses the corrected one. `recipe` holds this scope beside `stock_scope`.
+
+_LEGACY_SPARE_ROWS: contextvars.ContextVar = contextvars.ContextVar(
+    "fireflymcf_legacy_spare_rows", default=False)
+
+
+@contextlib.contextmanager
+def legacy_spare_rows_scope(on: bool):
+    """Within the block, `legacy_spare_rows()` returns `on`."""
+    token = _LEGACY_SPARE_ROWS.set(bool(on))
+    try:
+        yield
+    finally:
+        _LEGACY_SPARE_ROWS.reset(token)
+
+
+def legacy_spare_rows() -> bool:
+    """True inside a `legacy_spare_rows_scope(True)`: the pre-0.14 spare-row rule."""
+    return _LEGACY_SPARE_ROWS.get()

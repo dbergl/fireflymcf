@@ -11,7 +11,7 @@ import struct
 from dataclasses import dataclass
 
 from . import (celltables, donors, followchannel, guidata, layout, records, sramreach,
-               statusbind, status_map, theme, thumb)
+               statusbind, status_map, stockscope, theme, thumb)
 from .register import Register
 
 
@@ -88,6 +88,12 @@ def allocate_display_cell(data: bytes, width: int) -> tuple[bytes, DisplayCell, 
             if _only_spare_cell_entries(data, addr, 1):
                 out, edits = _ensure_type(data, idx, 1)
                 return out, DisplayCell(idx, addr, 1, 2, False), edits
+
+    # no stock row is spare (the R29-R32 fix; every corpus image): grow a fresh row instead.
+    # A project with `legacy_spare_rows` keeps the old tiers and their old refusal.
+    if not spare and not stockscope.legacy_spare_rows():
+        out, (cell,), edits = allocate_fresh_cells(data, [(width, _TYPE_FOR_WIDTH[width])])
+        return out, cell, edits
 
     # tier 3: a spare index repointed at free SRAM -- the first use of a fresh address
     runs = sramreach.free_runs(data, 8)
@@ -193,26 +199,8 @@ def allocate_fresh_cells(data: bytes, specs: "list[tuple[int, int | None]]"
     Within one call the addresses are carved apart explicitly (`_take`). Each call copies the
     whole table to GuiData's end and leaves the previous copy unread; `coverage` claims both.
     """
-    from . import tablegrow  # local import: tablegrow -> theme/xref only, avoid an import cycle
     if not specs:
         return data, [], []
-
-    located = _located(data)
-    cell_base, type_base, old_len = located.cell_base, located.type_base, located.rows
-
-    # Discover the GuiCode patch surfaces structurally too (base literals to repoint, bound sites
-    # to rebump) and pass their counts to the grow as its self-consistency guard. Refuse if any is
-    # empty -- a table with no relocatable refs or no rebumpable bound cannot be grown safely. A
-    # bound in a form the grow cannot rebump (11.23's `movw+cmp`) refuses as
-    # `celltables.CellTableError` CELL_TABLE_BOUND_FORM (`tablegrow.cell_table_bound_sites`).
-    cell_refs = list(located.cell_refs)
-    type_refs = list(located.type_refs)
-    bound_sites = tablegrow.cell_table_bound_sites(data, located)
-    if not (cell_refs and type_refs and bound_sites):
-        raise ReadoutError(
-            "NO_DISPLAY_CELL: cell table has no relocatable GuiCode surface "
-            "(cell refs=%d, type refs=%d, bound sites=%d) -- unsupported build"
-            % (len(cell_refs), len(type_refs), len(bound_sites)))
 
     # Reserve a distinct, 4-aligned SRAM address of the right width for each cell, carving them
     # out of the free runs so two cells never overlap.
@@ -230,8 +218,38 @@ def allocate_fresh_cells(data: bytes, specs: "list[tuple[int, int | None]]"
             "NO_DISPLAY_CELL: no free 4-aligned SRAM run for a %d-byte fresh cell" % width)
 
     addrs = [_take(width) for width, _ in specs]
+    image, new_indices, edits = grow_rows(data, addrs, [vt for _, vt in specs])
+    cells = [DisplayCell(idx, addr, width, 3, True)
+             for idx, addr, (width, _vt) in zip(new_indices, addrs, specs)]
+    return image, cells, edits
+
+
+def grow_rows(data: bytes, addrs: "list[int]", vtypes: "list[int | None]"
+              ) -> "tuple[bytes, list[int], list]":
+    """Append one display-cell row per address in `addrs` (typed `vtypes[i]`, None -> 0) by
+    growing the cell table and its type table (`tablegrow`). The rows name exactly these
+    addresses: `allocate_fresh_cells` passes fresh SRAM it reserved; `statusbind.bind_pin` passes
+    a bridged pin's existing colour cell that has no row. Returns `(image, indices, edits)`."""
+    from . import tablegrow  # local import: tablegrow -> theme/xref only, avoid an import cycle
+    located = _located(data)
+    cell_base, type_base, old_len = located.cell_base, located.type_base, located.rows
+
+    # Discover the GuiCode patch surfaces structurally too (base literals to repoint, bound sites
+    # to rebump) and pass their counts to the grow as its self-consistency guard. Refuse if any is
+    # empty -- a table with no relocatable refs or no rebumpable bound cannot be grown safely. A
+    # bound in a form the grow cannot rebump (11.23's `movw+cmp`) refuses as
+    # `celltables.CellTableError` CELL_TABLE_BOUND_FORM (`tablegrow.cell_table_bound_sites`).
+    cell_refs = list(located.cell_refs)
+    type_refs = list(located.type_refs)
+    bound_sites = tablegrow.cell_table_bound_sites(data, located)
+    if not (cell_refs and type_refs and bound_sites):
+        raise ReadoutError(
+            "NO_DISPLAY_CELL: cell table has no relocatable GuiCode surface "
+            "(cell refs=%d, type refs=%d, bound sites=%d) -- unsupported build"
+            % (len(cell_refs), len(type_refs), len(bound_sites)))
+
     cell_fill = b"".join(struct.pack("<I", a) for a in addrs)
-    type_fill = bytes((vt if vt is not None else 0) for _, vt in specs)
+    type_fill = bytes((vt if vt is not None else 0) for vt in vtypes)
 
     # Append in stock physical order -- the u8 TYPE table immediately before the u32 CELL table --
     # so the relocated pair has the stock shape `guidata.variable_table_literals` locates: the
@@ -242,17 +260,14 @@ def allocate_fresh_cells(data: bytes, specs: "list[tuple[int, int | None]]"
     tables = [tablegrow.IndexedTable(type_base, 1), tablegrow.IndexedTable(cell_base, 4)]
     try:
         image, new_indices, edits = tablegrow.grow_indexed_tables(
-            data, tables, old_len=old_len, extra=len(specs),
+            data, tables, old_len=old_len, extra=len(addrs),
             expect_base_refs={cell_base: len(cell_refs), type_base: len(type_refs)},
             expect_bound_sites=len(bound_sites),
             new_entry_fill={cell_base: cell_fill, type_base: type_fill},
             bound_sites=bound_sites)
     except tablegrow.TableGrowError as e:
         raise ReadoutError("NO_DISPLAY_CELL: cannot grow the cell table: %s" % e)
-
-    cells = [DisplayCell(idx, addr, width, 3, True)
-             for idx, addr, (width, _vt) in zip(new_indices, addrs, specs)]
-    return image, cells, edits
+    return image, list(new_indices), edits
 
 
 ENTRY_OFF = 0        # no frames precede the code: the entry is the blob's first byte

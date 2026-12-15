@@ -151,8 +151,12 @@ def free_pins(data: bytes) -> list:
 
 
 def spare_cell_indices(data: bytes) -> list:
-    """Display-cell table indices referenced by **no** record's colour field and no `value_slot`,
-    in any of the four object tables, below the STOCK image's located row count.
+    """Display-cell table indices referenced by **no** record's colour field, `value_slot` or
+    R29-R32 row slot (`WRecord.index_slots`: a level fill's size), in any of the four object
+    tables, below the STOCK image's located row count. Empty on 11.23, 13.6 and 14.7: every row
+    the scan offered before it counted R29-R32 is a level fill's size row (`GUICODE.md` Finding
+    96). Inside `stockscope.legacy_spare_rows_scope(True)` the R29-R32 rows are not counted, the
+    pre-0.14 rule a `legacy_spare_rows` project keeps.
 
     Such an index is dead: a widget reaches the table only by naming an index (§5.4b), so an
     index nothing names contributes nothing on screen and may be repointed. `inferred-from-data`
@@ -178,15 +182,17 @@ def spare_cell_indices(data: bytes) -> list:
             "SPARE_ROWS_UNKNOWN: the stock image's display-cell table was grown (a stale pair "
             "at GuiData+%#x no GuiCode reads), so its stock rows, and so its spare indices, are "
             "unknown; build from the ungrown stock image" % stale)
-    return _spare_cell_indices(data, celltables.row_count(stock))
+    return _spare_cell_indices(data, celltables.row_count(stock), stockscope.legacy_spare_rows())
 
 
 @memo.content_cached
-def _spare_cell_indices(data: bytes, rows: int) -> list:
+def _spare_cell_indices(data: bytes, rows: int, legacy: bool = False) -> list:
     con = status_map.object_consumers(data)
     used = set(con.colour) | set(con.vslot)
+    if not legacy:                    # a row a record names as its size (R29-R32) is live
+        used |= set(con.index)
     cand = [i for i in range(rows) if i not in used]
-    foreign = status_map.foreign_table_refs(data, set(cand))
+    foreign = status_map.foreign_table_refs(data, set(cand), index_slots=not legacy)
     return [i for i in cand if i not in foreign]
 
 
@@ -493,6 +499,21 @@ def set_extract_mode(data: bytes, var: int, mode: int) -> tuple:
 # --------------------------------------------------------------------------------------
 # joint 2: which cell a table index names (GuiData, 4 bytes)
 # --------------------------------------------------------------------------------------
+
+def index_cell_fresh(data: bytes, cell: int) -> tuple:
+    """Give SRAM `cell` a display-cell row by growing the table (`readout.grow_rows`), for when
+    no stock row is spare (every corpus image since the R29-R32 fix). The row is new, so no
+    record names it yet. Returns `(image, index, edits)`."""
+    from . import readout     # local import: readout imports this module
+    if not SRAM_LOW <= cell < SRAM_HIGH:
+        raise StatusBindError(
+            f"cell {cell:#x} outside the GuiCode SRAM working area [{SRAM_LOW:#x},{SRAM_HIGH:#x})")
+    try:
+        out, (index,), edits = readout.grow_rows(data, [cell], [None])
+    except readout.ReadoutError as e:
+        raise StatusBindError(str(e)) from e
+    return out, index, list(edits)
+
 
 def index_cell(data: bytes, index: int, cell: int) -> tuple:
     """Point `+0x44BC8` entry `index` at SRAM `cell` — a 4-byte edit.
@@ -872,14 +893,18 @@ def bind_pin(data: bytes, pin: int, *, off_colour: tuple | None = None,
     colour_index = b.colour_index
     if colour_index is None:
         spare = spare_cell_indices(data)
-        if index is None:
-            if not spare:
-                raise StatusBindError(
-                    "pin's colour cell is unindexed and no spare +0x44BC8 index remains")
-            index = spare[0]
-        data, e = index_cell(data, index, b.colour_cell)
-        edits += e
-        colour_index = index
+        if index is None and not spare and not stockscope.legacy_spare_rows():
+            data, colour_index, e = index_cell_fresh(data, b.colour_cell)
+            edits += e
+        else:
+            if index is None:
+                if not spare:
+                    raise StatusBindError(
+                        "pin's colour cell is unindexed and no spare +0x44BC8 index remains")
+                index = spare[0]
+            data, e = index_cell(data, index, b.colour_cell)
+            edits += e
+            colour_index = index
 
     for state, rgb in (("off", off_colour), ("on", on_colour)):
         if rgb is None:

@@ -39,6 +39,13 @@ setting survives a G12 section load and a power cycle. **The image's G12 section
 as well** (the loader's G12 row): with the LCD row alone `0x72` is never swept and the panel falls
 back to the defaults.
 
+**Settable BMS charge voltage** (`add_bms_charge_voltage`, `bmscv.py`; verified on the coach
+2026-12-07, owner): a stepper (52.0-57.0 V), Default and Set on the battery popup, with the BMS's
+`0FF71` report below. Set at 57.0 V sent `43 56 00 00 00 00 02 3A` from `0x9F` and the BMS reported
+57.0 V as both its setting and its active limit. The buttons' groups carry one binding with an
+empty phase mask, so only the per-tick routine sends. It needs a BMS whose firmware carries the
+`CV` command and the `0FF71` status frame.
+
 **Temperature readout in the panel's units** (`add_temperature_readout`, `tempreadout.py`; verified
 on the coach 2026-11-12, owner): an RV-C temperature (`1FE94` BATTERY_STATUS_2 bytes 2-3, appended
 with `append_filter`) drawn on the ELECTRICAL Batteries card. A per-tick routine converts the word

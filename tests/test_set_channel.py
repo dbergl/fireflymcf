@@ -23,6 +23,8 @@ import pytest
 
 from fireflymcf import guidata, patch, records, status_map, statusbind
 
+pytestmark = pytest.mark.usefixtures("legacy_rows")   # pins the pre-0.14 spare rows
+
 
 IMAGE = "firefly-13.6/mcf.bin"
 

@@ -6418,6 +6418,44 @@ Tests: `tests/test_indirectwrites.py` (15) — four synthetic tests prove each s
 rest pin the 13.6 enumeration above exactly and run every scan on all three builds. The heap and its
 one 540-byte allocation are identical on 11.23 and 14.7.
 
+## Finding 96 — a record's R29-R32 fields are display-cell rows, a level fill's size among them, and every row the spare scan offered is one — `proven-from-code` (the per-tick writes), `observed-on-hardware` (another coach, 2026-11-20), 2026-12-04
+
+**The fields.** Header byte 2 bits `0x10`, `0x20`, `0x40`, `0x80` each gate one u16 read after the
+geometry (R29-R32 in `records.decode_record`). The decoder read them and threw them away. On a
+level fill (wtype `0x21`) the u16 is a `+0x44BC8` row index: the row holds the fill's run-time
+size. 13.6's chassis battery fill (object 440, `21 55 8f 07 .. ca 00 .. cb 00`) names colour row
+202 and size row **203**; the house battery's (443) names 206 and **207**.
+
+**The cells are live.** GuiCode writes both every tick, inside `FUN_00247BF8`:
+`0x24A5E2 ldr r1, =0x20039D4C; 0x24A5E4 strb r2, [r1]` (row 207's cell) and
+`0x24A600 ldr r2, =0x2003A2F8; 0x24A602 strb r3, [r2]` (row 203's cell, the empty-pixel count
+`(0x7D - v) * 4` for a voltage byte `v` in `0x74`-`0x7D`, else 0 or `0x28`).
+
+**What it broke.** `statusbind.spare_cell_indices` counted colour fields and `value_slot`s only, so
+it offered rows nothing else names: on 13.6, 203, 207, 211-223, 638 and 639. All eleven are R29-R32
+rows: 203/207 and 211-223 are the battery and small level fills of objects 440-450, 638/639 the
+Renogy and chassis fills of 1382/1383. 11.23 and 14.7 also have none left. An op on another coach
+used row 203 as a scratch cell, and the 12 V chassis fill drew from its box to the bottom of the
+screen (observed 2026-11-20, fixed by avoiding the row, confirmed 2026-12-02). The emulator never
+showed it, because its SRAM starts at zero. Cell allocation took the old rows for the follower's
+latch and display cell (`followchannel`), the pump Auto Off's flag and countdown (`pumpauto`) and
+the readout tiers (`readout.allocate_display_cell`). `recipe_ops._gauge_level_indices` had found the
+same field for the battery clone and worked around it there.
+
+**The rule now.** `WRecord.index_slots` carries the rows, `status_map.object_consumers` counts them
+(`Consumers.index`), and the spare set is empty on all three builds. A cell a widget reads gets a
+grown row (`readout.allocate_fresh_cells`, `readout.grow_rows`); the follower's latch, which no
+widget reads, takes a free SRAM halfword. A project with `legacy_spare_rows: true` keeps the old
+rule so an image built before 0.14 recompiles byte for byte. The live redraw follows whichever row
+a widget names (`repaint.py`, `FUN_00256868` reads the row's cell against the table bound the grow
+raises), so a grown row should repaint as a stock row did: `inferred`, and the instances that grow
+one report unverified until a coach runs them.
+
+Tests: `tests/test_statusbind.py` (`test_a_level_fill_names_its_size_row`,
+`test_spare_cell_indices_are_referenced_by_no_record`, `test_legacy_spare_rows_keeps_the_old_rule`),
+`tests/test_recipe_ops.py` (`test_pump_feature_writes_no_level_fill_size_row`, which fails under the
+old rule), `tests/test_readout.py` (`test_no_spare_row_grows_a_fresh_one`).
+
 ## Finding 95 — controls whose value changes during hibernation are painted onto the cleared framebuffer, and the wake shows them alone for ~28 ms before the compose hides the layer — `observed-on-hardware` (slow-motion video), `observed-in-emulation`, 2026-11-24
 
 **The report.** After Finding 94's fix, the owner still sees a brief flash on wake: the House

@@ -40,6 +40,7 @@ def test_base_offset_reaches_addresses_no_pool_word_names(data: bytes) -> None:
             theme.guicode_base(theme.guicode_section(data)), a)
 
 
+@pytest.mark.usefixtures("legacy_rows")
 def test_every_scratch_cell_the_shipping_builds_use_survives_the_base_offset_trace(data: bytes) -> None:
     """The four halfword-safe spare cells on stock — 211/213/215/217, which the follower, the Low
     Volts bridge and the pump routine allocate in the builds of 2026-09-01 to 2026-09-04 — are

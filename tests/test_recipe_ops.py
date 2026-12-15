@@ -18,6 +18,15 @@ def compile_ops(stock, stock_hash, *specs):
     p = recipe.Project(base_sha256=stock_hash, build_name=None, ops=list(specs))
     return recipe.compile_project(p, stock)
 
+
+def compile_ops_legacy(stock, stock_hash, *specs):
+    """`compile_ops` under the pre-0.14 spare rows (`legacy_spare_rows`): for a test whose claim
+    (a coach verified this instance) holds only for the cells those rows gave. The corrected
+    rule grows fresh rows, which no coach has run yet."""
+    p = recipe.Project(base_sha256=stock_hash, build_name=None, ops=list(specs),
+                       legacy_spare_rows=True)
+    return recipe.compile_project(p, stock)
+
 def labels_of(data, obj_index):
     gs, _ = guidata.guidata_extent(data)
     tab = guidata.object_tables(data)[1]
@@ -545,6 +554,11 @@ def test_remap_channel(stock, stock_hash):
     # The default retargets the indicator, which has not been on the coach; PC.13-16 proved
     # the move_display_list path (PC.14).
     assert r.unverified == ["a"]
+    # Channel 38's colour cell has no stock row and no stock row is spare (GUICODE Finding 96),
+    # so the op grew one for it; under the pre-0.14 rule it took spare row 203 (a level fill's).
+    from fireflymcf import celltables, status_map
+    row = next(x for x in status_map.backbone(r.data) if x.instance == 38 and x.bridged)
+    assert row.colour_idx and min(row.colour_idx) >= celltables.row_count(stock)
 
 def test_remap_channel_move_display_list_is_the_verified_path(stock, stock_hash):
     r = compile_ops(stock, stock_hash,
@@ -1341,21 +1355,19 @@ def test_add_option_follower_composes_toggle_row_and_gated_follower(stock, stock
     assert config.option_selector(out, 0x0A) == 0xEB
     assert len(patch.find_label_sites(out, "Heat Pump")) == 7
 
-    # Same-cell property: the cell the checkbox reads (its switch value_slot) is the
-    # cell the follower routine writes (plan.display_addr). Re-derive the plan against
-    # the toggle-grown image (what the op resolved on) and cross-check the compiled
-    # switch + cell table.
-    tog = optionrow.build_config_toggle(stock, 0xEE)
-    plan = followchannel.resolve(tog.grown, 25, 44, 200, gate_slot_selector=0xEE,
-                                 variant_group=tog.new_group_index, alloc_display=True)
+    # Same-cell property: the cell the checkbox reads (its switch value_slot) is the cell the
+    # follower routine writes. No stock row is spare (the R29-R32 fix), so the op grew a fresh
+    # row for it: the row is past the stock table, and its cell is a literal of the appended
+    # routine and of nothing in stock GuiCode.
+    from fireflymcf import celltables, status_map
     switch = next(rc for rc in recs if rc.wtype == 6)
-    assert switch.value_slot == plan.display_slot, \
-        "checkbox reads cell %s, routine writes cell %s" % (switch.value_slot, plan.display_slot)
-    gs, _ = guidata.guidata_extent(out)
-    cell_addr = struct.unpack_from("<I", out, gs + statusbind.CELL_TABLE_OFF
-                                   + switch.value_slot * 4)[0]
-    assert cell_addr == plan.display_addr, \
-        "cell %d -> %#x, routine writes %#x" % (switch.value_slot, cell_addr, plan.display_addr)
+    assert switch.value_slot >= celltables.row_count(stock), "the checkbox reads a stock row"
+    cell_addr = status_map.cell_table(out)[switch.value_slot]
+    lit = struct.pack("<I", cell_addr)
+    gc_out, gc_stock = (theme.guicode_section(d) for d in (out, stock))
+    assert lit in out[gc_out.offset:gc_out.offset + gc_out.length], \
+        "routine never names the checkbox's cell %#x" % cell_addr
+    assert lit not in stock[gc_stock.offset:gc_stock.offset + gc_stock.length]
 
 
 def test_add_option_follower_masked_gate_targets_the_flag_byte(stock, stock_hash):
@@ -1518,7 +1530,10 @@ def _pump_pre_append_image(stock):
 
 def test_add_pump_auto_off_composes_and_is_hardware_verified(stock, stock_hash):
     from fireflymcf import guidata, recipe
-    r = compile_ops(stock, stock_hash,
+    fixed = compile_ops(stock, stock_hash,
+                        recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={}))
+    assert fixed.ok and fixed.unverified == ["pumpauto"], fixed.errors   # grown rows: not yet
+    r = compile_ops_legacy(stock, stock_hash,
                     recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={}))
     assert r.ok, r.errors
     assert r.data != stock
@@ -1556,11 +1571,13 @@ def test_add_pump_auto_off_does_not_retype_the_readout_slot(stock, stock_hash):
     must stay variable type 1 -- a prior spike proved type 1 renders this single byte exactly
     like type 3, and retyping it is pure hazard for no benefit. `statusbind.set_variable_type`
     / `VARIABLE_TYPE_U16` must never be called by this op."""
-    from fireflymcf import followchannel, guidata, recipe
+    from fireflymcf import followchannel, guidata, recipe, stockscope
     pre = _pump_pre_append_image(stock)
-    idx, _addr = followchannel.scan_display_cell(pre)
-    r = compile_ops(stock, stock_hash,
-                    recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={}))
+    with stockscope.legacy_spare_rows_scope(True):      # the hardware-verified pre-0.14 rows
+        idx, _addr = followchannel.scan_display_cell(pre)
+    p = recipe.Project(base_sha256=stock_hash, build_name=None, legacy_spare_rows=True,
+                       ops=[recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={})])
+    r = recipe.compile_project(p, stock)
     assert r.ok, r.errors
     _dptr, type_off = guidata.find_variable_tables(r.data)
     gs, _ = guidata.guidata_extent(r.data)
@@ -1590,7 +1607,7 @@ def test_swap_aes_electrical_reads_the_pump_section_ref_when_ordered_first(stock
     swap_aes_electrical reads it via {"ref": "pumpauto"} and wires the Water Pump section
     onto the compact frame -- both hardware-verified 2026-09-04."""
     from fireflymcf import records, guidata, recipe
-    r = compile_ops(stock, stock_hash,
+    r = compile_ops_legacy(stock, stock_hash,
                     recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={}),
                     recipe.OpSpec(id="aes", type="swap_aes_electrical",
                                   params={"pump_section": {"ref": "pumpauto"}}))
@@ -1633,10 +1650,12 @@ def _pumplink_display_slot(stock):
     expose. Same pattern `_pump_pre_append_image` uses for `add_pump_auto_off`'s readout slot."""
     from fireflymcf import recipe
     spec = next(o for o in _pump_feature_ops() if o.id == "pumplink")
+    from fireflymcf import stockscope
     built, errs = recipe._build_ops([spec])
     assert not errs, errs
-    ctx = recipe.Ctx(stock=stock, edits=[], insertions=[], handles={})
-    built[0].apply(stock, ctx)
+    ctx = recipe.Ctx(stock=stock, edits=[], insertions=[], handles={}, legacy_spare_rows=True)
+    with stockscope.stock_scope(stock), stockscope.legacy_spare_rows_scope(True):
+        built[0].apply(stock, ctx)
     return ctx.handles["pumplink"]["display_slot"]
 
 
@@ -1647,7 +1666,7 @@ def test_swap_with_link_indicator_wires_the_pump_link_switch_to_the_bridge_cell(
                                          # exist, inline the same (pumplink, pumpauto, aes) specs
     aes = next(o for o in ops if o.type == "swap_aes_electrical")
     aes.params["link_indicator"] = {"ref": "pumplink"}
-    r = compile_ops(stock, stock_hash, *ops)
+    r = compile_ops_legacy(stock, stock_hash, *ops)
     assert r.ok, r.errors
     display_slot = _pumplink_display_slot(stock)
     gs, _ = guidata.guidata_extent(r.data)
@@ -1730,12 +1749,12 @@ def test_add_pump_auto_off_adopts_an_existing_toggle_when_composed_after_add_opt
     delta bindings live at, since CompileResult exposes no handles)."""
     from fireflymcf import guidata, optionrow, recipe
 
-    follower_alone = compile_ops(stock, stock_hash,
+    follower_alone = compile_ops_legacy(stock, stock_hash,
                                  recipe.OpSpec(id="pumplink", type="add_option_follower",
                                                params=_PUMPLINK_PARAMS))
     assert follower_alone.ok, follower_alone.errors
 
-    composed = compile_ops(stock, stock_hash,
+    composed = compile_ops_legacy(stock, stock_hash,
                            recipe.OpSpec(id="pumplink", type="add_option_follower",
                                          params=_PUMPLINK_PARAMS),
                            recipe.OpSpec(id="pumpauto", type="add_pump_auto_off", params={}))
@@ -1884,12 +1903,17 @@ def test_add_register_readout_on_stock_draws_the_minutes_on_home(stock, stock_ha
     own `minutes-home` (tier 2, also not fresh), which was FLASHED AND VERIFIED 2026-09-04
     (`docs/BUS-BASELINE.md` PC.59), so
     `AddRegisterReadout`'s class default is `hardware_verified = True` and a non-fresh cell
-    keeps it."""
+    keeps it. That cell is a level fill's size row, so only a `legacy_spare_rows` project gets
+    it now; a new one gets a grown row, and that instance is unverified (the last assert)."""
     from fireflymcf import followchannel, guidata, readout, recipe, sramreach
-    r = compile_ops(stock, stock_hash,
-                    recipe.OpSpec(id="ro", type="add_register_readout", params=dict(READOUT_PARAMS)))
+    p = recipe.Project(base_sha256=stock_hash, build_name=None, legacy_spare_rows=True,
+                       ops=[recipe.OpSpec(id="ro", type="add_register_readout",
+                                          params=dict(READOUT_PARAMS))])
+    r = recipe.compile_project(p, stock)
     assert r.ok, r.errors
     assert r.unverified == []
+    fixed = compile_ops(stock, stock_hash, *p.ops)
+    assert fixed.ok and fixed.unverified == ["ro"], fixed.errors
     img = r.data
     n = len(guidata.object_tables(img)[1])
     # Ruling A: HOME's root is OBJECT 4 (screen id 0), not the screen id -- directive_in_force
@@ -1933,7 +1957,7 @@ def test_add_register_readout_tier_2_cell_reports_verified(stock, stock_hash):
     claimed = _readout_claimed_image(stock)
     claimed_hash = hashlib.sha256(claimed).hexdigest()
     params = dict(READOUT_PARAMS, width_bytes=1, mask=0xFF)
-    r = compile_ops(claimed, claimed_hash,
+    r = compile_ops_legacy(claimed, claimed_hash,
                     recipe.OpSpec(id="ro", type="add_register_readout", params=params))
     assert r.ok, r.errors
     assert "ro" not in r.unverified
@@ -2115,7 +2139,7 @@ def test_inserting_into_a_real_shared_parent_lands_after_its_existing_children(s
     assert before == after, "a real insertion into 901 changed an existing readout's directive"
 
 
-def test_add_register_readout_composes_after_the_pump_feature_on_a_tier_2_cell(stock, stock_hash):
+def test_add_register_readout_composes_after_the_pump_feature_on_a_fresh_cell(stock, stock_hash):
     from fireflymcf import recipe
     ops = _pump_feature_ops() + [
         recipe.OpSpec(id="ro", type="add_register_readout", params=dict(READOUT_PARAMS))]
@@ -2125,7 +2149,7 @@ def test_add_register_readout_composes_after_the_pump_feature_on_a_tier_2_cell(s
     # `_finish`), not dicts -- the "ro" op's own summary is the last entry.
     summary = r.manifest[-1]
     assert summary.startswith("add_register_readout")
-    assert "tier 2" in summary and "fresh=False" in summary
+    assert "tier 3" in summary and "fresh=True" in summary   # no stock row is spare: grown
 
 
 def test_add_register_readout_on_a_page_shared_by_several_screens(stock, stock_hash):
@@ -2472,3 +2496,36 @@ def test_rename_refuses_text_outside_latin1(stock, stock_hash):
                     recipe.OpSpec(id="a", type="rename_label",
                                   params={"object": 888, "old": " CLIMATE", "new": " ☃"}))
     assert not r.ok and r.errors[0]["code"] == "BAD_PARAMS"
+
+
+# The cells behind the eleven rows the pre-0.14 rule offered as spare on 13.6, every one a level
+# fill's size row (statusbind `_OLD_SPARE`).
+_OLD_SPARE_ROWS = [203, 207, 211, 213, 215, 217, 219, 221, 223, 638, 639]
+
+
+def _guicode_refs(data, addrs):
+    from fireflymcf import theme
+    sec = theme.guicode_section(data)
+    body = data[sec.offset:sec.offset + sec.length]
+    return {a: body.count(struct.pack("<I", a)) for a in addrs}
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["fixed", "legacy"])
+def test_pump_feature_writes_no_level_fill_size_row(stock, stock_hash, legacy):
+    """The Water Pump follower and Auto Off keep their latch, flag and countdown in cells no
+    widget reads. Before 0.14 they took rows 211-217, which are level fills' size rows; now they
+    grow fresh rows. `legacy_spare_rows` keeps the old rows, so a flashed image still rebuilds:
+    the legacy case is the check that this test can fail."""
+    from fireflymcf import status_map
+    cells = status_map.cell_table(stock)
+    addrs = [cells[i] for i in _OLD_SPARE_ROWS]
+    p = recipe.Project(base_sha256=stock_hash, build_name=None, ops=_pump_feature_ops()[:2],
+                       legacy_spare_rows=legacy)
+    r = recipe.compile_project(p, stock)
+    assert r.ok, r.errors
+    before, after = _guicode_refs(stock, addrs), _guicode_refs(r.data, addrs)
+    added = {hex(a): after[a] - before[a] for a in addrs if after[a] != before[a]}
+    if legacy:
+        assert added, "the legacy rule no longer hands out the old rows"
+    else:
+        assert added == {}

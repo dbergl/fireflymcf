@@ -309,7 +309,8 @@ _config_frame = config_frame      # the pre-routinekit name, kept for existing c
 def resolve(data: bytes, *, config: "_register.Register",
             pump: "_register.Register",
             minutes_min: int = MINUTES_MIN,
-            stock: bytes | None = None) -> PumpAutoPlan:
+            stock: bytes | None = None,
+            cells: "tuple[tuple[int, int], tuple[int, int]] | None" = None) -> PumpAutoPlan:
     """Derive the plan from `data` (the image the routine will be appended to), or refuse.
 
     `config` is the `0xEE` DGN_CONFIG register and `pump` the channel-44 DC_DIMMER_STATUS_3
@@ -344,9 +345,14 @@ def resolve(data: bytes, *, config: "_register.Register",
     # (2-aligned, both bytes in SRAM and GuiCode-unreferenced -- the scan that excludes the
     # trap cell 203, which is widget-spare but is live working memory for the very
     # per-tick function this routine chains onto).
-    display_slot, display_addr = followchannel.scan_display_cell(data)
-    countdown_slot, countdown_addr = followchannel.scan_display_cell(
-        data, exclude=(display_slot,))
+    # `cells`: two rows the caller grew (`followchannel.fresh_display_cells`) when no stock row
+    # is spare, as `((display_slot, display_addr), (countdown_slot, countdown_addr))`.
+    if cells is not None:
+        (display_slot, display_addr), (countdown_slot, countdown_addr) = cells
+    else:
+        display_slot, display_addr = followchannel.scan_display_cell(data)
+        countdown_slot, countdown_addr = followchannel.scan_display_cell(
+            data, exclude=(display_slot,))
     tick_anchor_addr = display_addr + 1
     if countdown_addr % 2:
         raise PumpAutoError(f"countdown {countdown_addr:#x} must be 2-aligned (ldrh/strh)")

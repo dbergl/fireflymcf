@@ -336,6 +336,25 @@ OP_NOTES: dict[str, tuple[str, str, str, str]] = {
         "swept.",
         "`src/fireflymcf/battdur.py`; `G12-CODE.md` (the boot list's duplicate `0xE8`); "
         "`CONTROL-BEHAVIOR.md` section 2 (the gesture phase the routine watches)"),
+    "add_bms_charge_voltage": ("structural",
+        "A settable BMS charge voltage on an `add_popup_page` dialog: a stepper (52.0-57.0 V in "
+        "0.1 V steps), Default (the BMS's own 54.7 V, sent as 0) and Set, the only control that "
+        "sends (`43 56 00 00 00 00 HH LL` on `0EF70` to SA 0x70), with the BMS's `0FF71` report "
+        "below: setting, active limit, charge-current limit (amps or Stopped) and Full. The "
+        "buttons' groups each hold one binding with an empty phase mask; a per-tick routine "
+        "reads their gesture phases, holds the value, re-checks it is 0 or 520..570 before it "
+        "builds the frame, and turns the value red when the BMS's next report does not show "
+        "what was sent. With no report for 10 s the fields draw dashes and the buttons do "
+        "nothing.",
+        "Coach-verified 2026-12-07 (owner): flashed, and the page behaves as designed; Set at "
+        "57.0 V sent the command and the BMS reported 57.0 V as its setting and its active "
+        "limit. Emulated 2026-12-07 on 13.6 against a simulated BMS "
+        "(`emu.peers.ChargeVoltageBms`): only Set sends, the frame carries the stepper's value, "
+        "the stepper stops at both ends, a refused value turns red after 3 s, and a silent BMS "
+        "gives dashes. The routine's bytes run in Unicorn for every stored value: Set sends "
+        "only 0 or 520..570.",
+        "`src/fireflymcf/bmscv.py`; `CONTROL-BEHAVIOR.md` sections 2-3 (the gesture phases the "
+        "routine reads, the phase mask the inert binding clears)"),
     "add_alt_reboot": ("structural",
         "Add a \"REBOOT APS-500\" button beside CLEAR EEPROM on the ALTERNATOR SYSTEM page: a "
         "3-second hold sends the RV-C `GENERAL_RESET` reboot (`0x17F80`) to the APS-500 at SA "
@@ -735,6 +754,10 @@ def project_schema(registry: dict | None = None) -> dict:
                                  "description": "how many authored per-tick routines the "
                                                 "project may chain (default 16); raise it only "
                                                 "when compile refuses with TICK_CHAIN_FULL"},
+            "legacy_spare_rows": {"type": "boolean",
+                                  "description": "keep the pre-0.14 spare display-cell rows so "
+                                                 "an image built before 0.14 compiles byte for "
+                                                 "byte; new projects leave it unset"},
         },
         "$defs": {"op": {
             "type": "object",

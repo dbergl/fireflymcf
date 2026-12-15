@@ -22,8 +22,8 @@ from fireflymcf import (aescompact, celltables, cli, container, followchannel, g
                               labels, layout, mastergroup, metrics, newbutton, optionrow,
                               options, patch,
                               pumpauto, readout, records, recipe, register, relocate, render,
-                              sramreach, status_map, statusbind, tankgates, theme, thumb,
-                              voltagebattery)
+                              sramreach, status_map, statusbind, stockscope, tankgates, theme,
+                              thumb, voltagebattery)
 from fireflymcf import absrecord
 from fireflymcf import donors
 from fireflymcf import altreboot
@@ -1277,6 +1277,9 @@ class RemapChannel(Op):
         type table does not locate on this image (`celltables.locate`)
       SPARE_ROWS_UNKNOWN — the stock image's display-cell table was itself grown, so which of its
         rows are spare is not known (`statusbind.spare_cell_indices`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — no stock row is spare, so a row is grown,
+        and the display-cell table cannot be grown on this image: a bound compare the grow cannot
+        rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
     The declared capability delta moves pairs, it never invents them: a pair is only
     declared LOST if this group is its SOLE producer on the old channel(s)
@@ -1323,12 +1326,16 @@ class RemapChannel(Op):
         return controls[0]
 
     def apply(self, data, ctx):
-        control = self._control(data)
-        patcher = patch.McfPatcher(data)
         try:
-            patcher.set_channel(control, self.channel,
-                                allow_capability_change=self.allow_capability_change,
-                                move_display_list=self.move_display_list)
+            try:
+                patcher = self._set_channel(data, self._control(data))
+            except patch.PatchError as e:
+                if "no spare index remains" not in str(e) or stockscope.legacy_spare_rows():
+                    raise
+                # No stock row is spare (the R29-R32 fix): give the channel's unindexed cells
+                # grown rows, then remap against that image.
+                data = self._index_channel_cells(data, ctx)
+                patcher = self._set_channel(data, self._control(data))
         except patch.PatchError as e:
             # I8's refusal is distinguished by its own wording (patch.py:526-660) so a
             # caller gets the "acknowledge" offer only for the capability-class check,
@@ -1342,6 +1349,27 @@ class RemapChannel(Op):
         out, _ = patcher.build()
         ctx.edits.extend(patcher.edits())
         return out
+
+    def _set_channel(self, data, control):
+        patcher = patch.McfPatcher(data)
+        patcher.set_channel(control, self.channel,
+                            allow_capability_change=self.allow_capability_change,
+                            move_display_list=self.move_display_list)
+        return patcher
+
+    def _index_channel_cells(self, data, ctx):
+        """Grow a row for each of the destination channel's bridged cells that has none."""
+        for row in status_map.backbone(data):
+            if row.instance != self.channel or not row.bridged:
+                continue
+            for cell, idx in ((row.colour_cell, row.colour_idx), (row.bool_cell, row.bool_idx)):
+                if cell is not None and not idx:
+                    try:
+                        data, _i, e = statusbind.index_cell_fresh(data, cell)
+                    except statusbind.StatusBindError as err:
+                        raise RecipeError("REMAP_REFUSED", str(err), op_id=self.spec.id)
+                    ctx.edits.extend(e)
+        return data
 
     def capability_delta(self, ctx):
         # Computed against stock. `mine_old`/`mine_new` are this group's own
@@ -1950,6 +1978,9 @@ class AddButton(Op):
         table does not locate on this image (`celltables.locate`)
       TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
         type table does not locate on this image (`celltables.locate`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — no stock row is spare, so a row is grown,
+        and the display-cell table cannot be grown on this image: a bound compare the grow cannot
+        rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
     This is a relocating op (clone_onto_home inserts a new object). Registers
     ctx.handles[op_id] = {"object": idx, "cell": cell, "group": gid} so later ops
@@ -2299,6 +2330,9 @@ class WireButton(Op):
         table does not locate on this image (`celltables.locate`)
       TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
         type table does not locate on this image (`celltables.locate`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — no stock row is spare, so a row is grown,
+        and the display-cell table cannot be grown on this image: a bound compare the grow cannot
+        rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
 
     **One-group discipline:** this op calls `retarget_command` exactly once per
     compile, on a shell that has never been wired -- so only one group is ever
@@ -6168,6 +6202,9 @@ class FollowChannel(Op):
         type table does not locate on this image (`celltables.locate`)
       SPARE_ROWS_UNKNOWN — the stock image's display-cell table was itself grown, so which of its
         rows are spare is not known (`statusbind.spare_cell_indices`)
+      RENDER_STATE_BASES, CELL_AREA_NO_CEILING, CELL_OUTSIDE_AREA — no stock row is spare, so
+        the cell is taken from free SRAM, and the render state or the free SRAM cell area does not
+        prove out on this image (`sramreach`)
 
     Declares no capability delta: the follower is GuiCode code and touches no G12
     group/binding table, so `_finish`'s capability gate expects the image's
@@ -6442,6 +6479,12 @@ class AddOptionFollower(Op):
         rows are spare is not known (`statusbind.spare_cell_indices`)
       VARIANT_SETTER_UNKNOWN — which groups GuiCode drives by number is not known on this image,
         so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — no stock row is spare, so a row is grown,
+        and the display-cell table cannot be grown on this image: a bound compare the grow cannot
+        rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+      RENDER_STATE_BASES, CELL_AREA_NO_CEILING, CELL_OUTSIDE_AREA — no stock row is spare, so
+        the cell is taken from free SRAM, and the render state or the free SRAM cell area does not
+        prove out on this image (`sramreach`)
 
     Capability delta `(set(), set())`: the toggle's four bindings are 0x1FED9 config writes
     (channel None), which are outside `recipe.capabilities`'s (channel, command) set
@@ -6518,12 +6561,21 @@ class AddOptionFollower(Op):
         # gate-slot lookup see the toggle group). alloc_display + variant_group + the
         # slot gate turn on `build`'s per-tick bridge (setVariant(group) + strb the gate
         # flag into the display cell) -- the display cell the checkbox row will read.
+        grown, display = tog.grown, None
+        if not statusbind.spare_cell_indices(grown):    # no stock row is spare: grow one
+            try:
+                grown, (display,), cell_edits = followchannel.fresh_display_cells(grown, 1)
+            except followchannel.FollowChannelError as e:
+                raise RecipeError("NO_DISPLAY_CELL", str(e), op_id=self.spec.id)
+            ctx.edits.extend(cell_edits)
+            ctx.authored_cells.add(display[0])
+            self.hardware_verified = False      # the checkbox on a grown row: not yet on a coach
         try:
             plan = followchannel.resolve(
-                tog.grown, self.watch_channel, self.target_channel, self.on_level,
+                grown, self.watch_channel, self.target_channel, self.on_level,
                 gate_slot_selector=self.selector, gate_mask=self.gate_mask,
                 gate_on_value=self.gate_on_value, variant_group=tog.new_group_index,
-                alloc_display=True, stock=ctx.stock)
+                alloc_display=True, stock=ctx.stock, display=display)
         except followchannel.FollowChannelError as e:
             raise RecipeError("FOLLOW_REFUSED", str(e), op_id=self.spec.id)
 
@@ -6532,7 +6584,7 @@ class AddOptionFollower(Op):
         # the toggle's id. This inserts one object; it grows GuiData, not GuiCode.
         try:
             out, new_obj, row_edits = optionrow.append_row(
-                tog.grown, self.PARENT_OBJECT, self.DONOR_SWITCH_OBJECT, self.DONOR_SWITCH_REC,
+                grown, self.PARENT_OBJECT, self.DONOR_SWITCH_OBJECT, self.DONOR_SWITCH_REC,
                 self.label, tog.touch_id, plan.display_slot, self.row_x, self.row_y)
         except optionrow.OptionRowError as e:
             raise RecipeError("ROW_REFUSED", str(e), op_id=self.spec.id)
@@ -6993,7 +7045,10 @@ class FollowRegister(Op):
       TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
         type table does not locate on this image (`celltables.locate`)
       SPARE_ROWS_UNKNOWN — the stock image's display-cell table was itself grown, so which of its
-        rows are spare is not known (`statusbind.spare_cell_indices`)"""
+        rows are spare is not known (`statusbind.spare_cell_indices`)
+      RENDER_STATE_BASES, CELL_AREA_NO_CEILING, CELL_OUTSIDE_AREA — no stock row is spare, so
+        the cell is taken from free SRAM, and the render state or the free SRAM cell area does not
+        prove out on this image (`sramreach`)"""
     firmwares = frozenset({"13.6", "14.7"})
     emulated_on = frozenset({"14.7"})
     PARAMS = {
@@ -11592,6 +11647,12 @@ class AddPumpAutoOff(Op):
         so the reuse slot cannot be shown not to be one (`newbutton.unused_command_groups`)
       RESERVED_GROUP_UNKNOWN — the group holding a stock inverter/charger template (DGN 1FFD3h,
         1FFC5h) does not locate on this image: none or several (`newbutton.reserved_groups`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — no stock row is spare, so a row is grown,
+        and the display-cell table cannot be grown on this image: a bound compare the grow cannot
+        rebump, or a rebump surface that misses one (`tablegrow.cell_table_bound_sites`)
+      RENDER_STATE_BASES, CELL_AREA_NO_CEILING, CELL_OUTSIDE_AREA — no stock row is spare, so
+        the cell is taken from free SRAM, and the render state or the free SRAM cell area does not
+        prove out on this image (`sramreach`)
 
     `hardware_verified = True` again as of 2026-09-04: a later task shortened the routine by 4
     bytes for the minute-0 clamp fix, and those emitted bytes ran on the coach, flashed and
@@ -11756,10 +11817,24 @@ class AddPumpAutoOff(Op):
 
         # --- 5. derive the plan (including both scratch cells) from THIS pre-append image,
         # exactly once -- never re-scanned once the routine below references its own cells.
+        # No stock row is spare (the R29-R32 fix): grow two fresh rows for the scratch cells,
+        # unless the project keeps the pre-0.14 rows (`legacy_spare_rows`).
+        cells = None
+        if not statusbind.spare_cell_indices(out):
+            try:
+                out, cells, cell_edits = followchannel.fresh_display_cells(out, 2)
+            except followchannel.FollowChannelError as e:
+                raise RecipeError("NO_DISPLAY_CELL", str(e), op_id=self.spec.id)
+            ctx.edits.extend(cell_edits)
+            ctx.authored_cells.update(slot for slot, _addr in cells)
+            # Flag and countdown on grown rows: the repaint follows the row a widget names
+            # (`repaint.py`, `FUN_00256868`), but no coach has run this instance's cells yet.
+            self.hardware_verified = False
         try:
             plan = pumpauto.resolve(out, config=config_reg, pump=pump_reg,
                                     minutes_min=0 if self.allow_disable
-                                    else pumpauto.MINUTES_MIN, stock=ctx.stock)
+                                    else pumpauto.MINUTES_MIN, stock=ctx.stock,
+                                    cells=cells)
         except pumpauto.PumpAutoError as e:
             raise RecipeError("SECTION_REFUSED", str(e), op_id=self.spec.id)
 
@@ -12253,6 +12328,13 @@ class AddCornerMark(Op):
       BAD_PARAMS -- neither or both of `gate`/`value_slot`, a malformed `gate`, or a `char` that
               is not exactly one single-byte character
       BAD_REF -- `gate` names an op that has not run, or a field that op's handle does not carry
+      GATE_ON_SIZE_ROW -- the gate cell is a level fill's run-time size row (GUICODE Finding
+              96), the row a pre-0.14 project's pump countdown used; name the cell through
+              `gate` instead. Not raised under `legacy_spare_rows`
+      CELL_TABLE_NO_BOUND, CELL_TABLE_CANDIDATES, CELL_TABLE_BOUND_AMBIGUOUS — the display-cell
+        table does not locate on this image (`celltables.locate`), so the size rows are unknown
+      TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
+        type table does not locate on this image (`celltables.locate`)
       NO_GLYPH -- `font`/`char` resolves to the shared placeholder, i.e. no glyph is installed
       MARK_REFUSED -- `cornermark.add_mark` refused (a duplicate switch on the same cell, a bad
               object index, a record that failed its self-decode, or a relocate gate)
@@ -12341,6 +12423,22 @@ class AddCornerMark(Op):
                     "gate ref %r has no %r handle field; the op it names must run BEFORE this "
                     "one in the project's op list" % (ref, field), op_id=self.spec.id)
             slot = h[field]
+
+        # A level fill's R29-R32 field names its run-time SIZE row, which GuiCode rewrites
+        # every tick (GUICODE Finding 96), so a mark gated on it follows the fill, not a timer.
+        # Under the pre-0.14 rule ops allocated exactly these rows (the pump countdown was row
+        # 217), so recipes name them by number; a project off `legacy_spare_rows` that still
+        # does gates on a row the op it meant no longer writes (coach, 2026-12-07).
+        if not stockscope.legacy_spare_rows():
+            owners = status_map.object_consumers(data).index.get(slot)
+            if owners:
+                raise RecipeError(
+                    "GATE_ON_SIZE_ROW",
+                    "cell %d is the run-time size row of object(s) %s (a level fill's R29-R32 "
+                    "field), not a value an op writes; name the cell by the op that owns it, "
+                    "e.g. gate={'ref': 'pumpauto', 'field': 'countdown_slot'}, or set "
+                    "legacy_spare_rows on a project built under the pre-0.14 rule"
+                    % (slot, ", ".join(str(o) for o in owners)), op_id=self.spec.id)
 
         # The glyph has to be there. `decode_glyph` raises on the shared placeholder, which is
         # exactly the "no glyph installed" case -- so the refusal costs no extra scan.
@@ -13686,6 +13784,213 @@ class AddBmsDuration(Op):
         return ("add_bms_duration: cell 0x72 (var %d) swept; heater/alarms rows in root %d, "
                 "cells %s; routine at %#x (UNVERIFIED)"
                 % (h["var_index"], h["root"], h["cells"], h["entry"]))
+
+
+@op("add_bms_charge_voltage")
+class AddBmsChargeVoltage(Op):
+    """A settable BMS charge voltage and its live status on a popup page (`bmscv`): a stepper
+    (52.0-57.0 V in 0.1 V steps), Default (the BMS's own 54.7 V, sent as 0), and Set, the only
+    control that sends -- `43 56 00 00 00 00 HH LL` on DGN `0EF70` to the BMS at SA 0x70 -- and
+    the BMS's report from DGN `0FF71`: its setting, its active limit, the charge-current limit and
+    Full. With no report for 10 s every field draws dashes and the buttons do nothing. The value
+    sent is only ever 0 or 520..570: the stepper cannot leave that range and the routine checks
+    it again immediately before it builds the frame.
+
+    `status` names four earlier `append_filter` ops on DGN `0FF71` (refresh 1), one per field:
+    `limit` (mode 2, payload byte 1), `setting` (mode 2, byte 3), `current` (mode 2, byte 5) and
+    `flags` (mode 1, byte 7).
+
+    Steps:
+      1. Four button groups, each over one binding with an empty phase mask, so a press sends
+         nothing (`bmscv.add_button_groups`); the routine reads their phase bytes.
+      2. Eight fresh display cells (`readout.allocate_fresh_cells`): four state cells for the
+         switches, the stepper value, the setting, the limit and the current.
+      3. Four switches whose arms paint their own background (`bmscv.place_switches`), and the
+         rows, buttons, labels and touch regions, inserted in the popup's root before Close.
+      4. The per-tick routine (`bmscv.build`), appended to GuiCode and chained on the hook.
+
+    Error codes:
+      BAD_REF         -- `popup` or a `status` entry is not an earlier op of the right type.
+      NO_GROUP        -- fewer than four free group slots, or the binding table cannot grow.
+      NO_DONOR        -- stock group 103 is not the arrow whose prefix the buttons copy.
+      ROWS_REFUSED    -- a row does not fit, or the popup's root cannot take the records.
+      READOUT_REFUSED -- a display cell, the scratch or the routine could not be resolved.
+      GROW_REFUSED / DETOUR_REFUSED -- GuiCode could not be grown or the hook was not as planned.
+      NO_SRAM -- no free SRAM run for one of the routine's two 8-byte scratch blocks
+        (`routinekit.fresh_sram`).
+      GRAMMAR -- the image's record grammar is not proven 13.6's (`grammar.prove`), or a
+        template's wtype is not drawn by a proven renderer arm (`donors`).
+      NO_TEMPLATE -- a frozen record template cannot be used on this image (`donors`).
+      MODE7_INDEX -- a mode-7 colour index at or above the image's decoder bound
+        (`donors.mode7_index_limit`).
+      VARIANT_SETTER_UNKNOWN — which groups GuiCode drives by number is not known on this image
+        (`newbutton.guicode_selected_groups`)
+      RESERVED_GROUP_UNKNOWN — the group holding a stock inverter/charger template does not
+        locate on this image (`newbutton.reserved_groups`)
+      CELL_TABLE_NO_BOUND, CELL_TABLE_CANDIDATES, CELL_TABLE_BOUND_AMBIGUOUS — the display-cell
+        table does not locate on this image (`celltables.locate`)
+      TYPE_TABLE_CANDIDATES, CELL_TABLE_ADJACENCY, TYPE_TABLE_DISAGREES — the display-cell table's
+        type table does not locate on this image (`celltables.locate`)
+      CELL_TABLE_BOUND_FORM, CELL_TABLE_BOUND_SITES — the display-cell table cannot be grown on this
+        image (`tablegrow.cell_table_bound_sites`)
+      RENDER_STATE_BASES, CELL_AREA_NO_CEILING, CELL_OUTSIDE_AREA — the render state or the free
+        SRAM cell area does not prove out on this image (`sramreach`)
+    """
+
+    hardware_verified = True        # coach-verified 2026-12-07 (owner)
+    firmwares = frozenset({"13.6"})
+
+    PARAMS = {
+        "properties": {
+            "popup": {"type": "object", "description": "{ref: add_popup_page op id}"},
+            "status": {"type": "object",
+                       "description": "{limit, setting, current, flags}: each {ref: an "
+                                      "append_filter op on DGN 0FF71}"},
+            "caption": {"type": "string", "default": "Charge Voltage",
+                        "description": "the stepper row's caption"},
+        },
+        "required": ["popup", "status"],
+    }
+
+    def validate(self):
+        from fireflymcf import bmscv as cv
+        popup = self._param("popup", kind=dict)
+        if set(popup) != {"ref"}:
+            raise RecipeError("BAD_PARAMS", "popup must be {'ref': op_id}", op_id=self.spec.id)
+        self.popup_ref = popup["ref"]
+        status = self._param("status", kind=dict)
+        if set(status) != set(cv.STATUS_FIELDS) or any(
+                not isinstance(v, dict) or set(v) != {"ref"} for v in status.values()):
+            raise RecipeError("BAD_PARAMS", "status must map each of %s to {'ref': op_id}"
+                              % (", ".join(cv.STATUS_FIELDS),), op_id=self.spec.id)
+        self.status_refs = {k: v["ref"] for k, v in status.items()}
+        self.caption = self._param("caption", cv.CAPTION, kind=str)
+
+    def apply(self, data, ctx):
+        from fireflymcf import bmscv as cv, popuppage, routinekit
+        popup = ctx.handles.get(self.popup_ref)
+        if not popup or "close_id" not in popup:
+            raise RecipeError("BAD_REF", "no earlier add_popup_page op with id %r"
+                              % self.popup_ref, op_id=self.spec.id)
+        slots = {}
+        for k, ref in self.status_refs.items():
+            h = ctx.handles.get(ref)
+            if not h or "slot_addr" not in h or h.get("dgn_low") != cv.STATUS_DGN & 0xFFFF:
+                raise RecipeError("BAD_REF", "status %s: %r is not an earlier append_filter op on "
+                                  "DGN %#07x" % (k, ref, cv.STATUS_DGN), op_id=self.spec.id)
+            slots[k] = h["slot_addr"]
+
+        # 1. the button groups
+        try:
+            out, groups, g_edits = cv.add_button_groups(data)
+        except cv.BmsCvError as e:
+            raise RecipeError(e.code, str(e), op_id=self.spec.id)
+        ctx.edits.extend(g_edits)
+
+        # 2. the cells
+        names = cv.CELLS_U8 + cv.CELLS_U16
+        try:
+            out, cells, c_edits = readout.allocate_fresh_cells(
+                out, [(1, 1)] * len(cv.CELLS_U8)
+                + [(2, statusbind.VARIABLE_TYPE_U16)] * len(cv.CELLS_U16))
+        except readout.ReadoutError as e:
+            raise RecipeError("READOUT_REFUSED", str(e), op_id=self.spec.id)
+        ctx.edits.extend(c_edits)
+        cells = dict(zip(names, cells))
+
+        # 3. the switches and the records, before Close
+        try:
+            cell_slots = {k: c.slot for k, c in cells.items()}
+            out, switches, bands = cv.place_switches(out, cell_slots)
+            gs, _ = guidata.guidata_extent(out)
+            start = gs + guidata.object_tables(out)[1][popup["root"]]
+            recs = records.object_records(out, start)
+            close = bytes(out[recs[-1].offset:recs[-1].end])
+            if close != popuppage.close_region(out, popup["close_id"]):
+                raise cv.BmsCvError("ROWS_REFUSED", "the popup root's last record is not Close")
+            extra = (cv.static_records(out, cell_slots, self.caption) + switches
+                     + cv.touch_records(out, groups))
+            if len(recs) + len(extra) > 0xFF:
+                raise cv.BmsCvError("ROWS_REFUSED", "the popup root would hold %d records"
+                                    % (len(recs) + len(extra)))
+            body = (bytes([len(recs) + len(extra)])
+                    + bytes(out[start + 1:recs[-1].offset]) + b"".join(extra) + close)
+            out, edits = relocate.replace_object_records(out, popup["root"], body)
+        except (cv.BmsCvError, relocate.RelocationError, ValueError) as e:
+            raise RecipeError("ROWS_REFUSED", str(e), op_id=self.spec.id)
+        ctx.edits.extend(edits)
+
+        # 4. the routine
+        try:
+            _d, scratch = routinekit.fresh_sram(out, cv.SCRATCH_BYTES)
+            _d, flags = routinekit.fresh_sram(out, cv.SCRATCH_BYTES,
+                                              taken=range(scratch, scratch + cv.SCRATCH_BYTES))
+            plan = cv.BmsCvPlan(slots=slots, groups=groups,
+                                cells={k: c.addr for k, c in cells.items()}, scratch=scratch,
+                                flags=flags)
+            hook_at, hook_old, tail = followchannel.hook_site(out, stock=ctx.stock)
+            sender = followchannel.host_sender_addr(out)
+        except followchannel.FollowChannelError as e:
+            raise RecipeError("READOUT_REFUSED", str(e), op_id=self.spec.id)
+        gc = theme.guicode_section(out)
+        code_load_addr = theme.GUICODE_BASE_DEFAULT + (gc.length - 4)
+        _check_append_point(code_load_addr, self.spec.id, ctx.stock)
+        try:
+            blob, entry_off = cv.build(plan, code_load_addr, tail, sender)
+        except cv.BmsCvError as e:
+            raise RecipeError("READOUT_REFUSED", str(e), op_id=self.spec.id)
+        try:
+            grown, load_off, _ = growsection.grow_section(out, "GuiCode", blob)
+        except growsection.GrowSectionError as e:
+            raise RecipeError("GROW_REFUSED", str(e), op_id=self.spec.id)
+        gcs = next(s for s in container.parse_container(grown).sections if "GuiCode" in s.name)
+        ctx.edits.append(relocate.Edit(gcs.offset + load_off, b"", blob, "GuiCode",
+                         "add_bms_charge_voltage: %d-byte routine" % len(blob)))
+        file_off = gcs.offset + hook_at
+        pre = grown[file_off:file_off + 4]
+        if pre != hook_old:
+            raise RecipeError("DETOUR_REFUSED", "GuiCode+%#x holds %s, not %s"
+                              % (hook_at, pre.hex(), hook_old.hex()), op_id=self.spec.id)
+        entry = code_load_addr + entry_off
+        hook_new = thumb.bl(theme.GUICODE_BASE_DEFAULT + hook_at, entry)
+        buf = bytearray(grown)
+        buf[file_off:file_off + 4] = hook_new
+        ctx.edits.append(relocate.Edit(file_off, pre, hook_new, "GuiCode",
+                                       "add_bms_charge_voltage: detour bl -> %#x" % entry))
+        sealed, _ = patch.reseal(bytes(buf))
+        ctx.handles[self.spec.id] = {
+            "root": popup["root"], "groups": groups, "bands": bands, "slots": slots,
+            "cells": {k: (c.slot, c.addr) for k, c in cells.items()},
+            "scratch": scratch, "flags": flags, "entry": entry, "load": code_load_addr,
+        }
+        return sealed
+
+    def capability_delta(self, ctx):
+        return set(), set()
+
+    def verify(self, data, ctx):
+        from fireflymcf import bmscv as cv
+        h = ctx.handles[self.spec.id]
+        gs, _ = guidata.guidata_extent(data)
+        tab = guidata.object_tables(data)[1]
+        recs = records.object_records(data, gs + tab[h["root"]])
+        assert recs[-1].wtype == 12, "Close's touch region is not last"
+        sw = {(r.value_slot, r.child_index, r.count) for r in recs if r.wtype == 6}
+        for name, (base, count) in h["bands"].items():
+            slot = h["cells"]["%s_state" % name][0]
+            assert (slot, base, count) in sw, "the %s switch is missing" % name
+        touch = {struct.unpack_from("<H", data, r.end - 2)[0] for r in recs if r.wtype == 12}
+        assert set(h["groups"].values()) <= touch, "a button's touch region is missing"
+        gt, bt = guidata.group_table(data), guidata.binding_table(data)
+        for k, g in h["groups"].items():
+            bs = guidata.group_bindings(gt, bt, g)
+            assert len(bs) == 1 and bs[0].raw == cv.inert_binding(), \
+                "group %d (%s) does not hold exactly the inert binding" % (g, k)
+        assert h["entry"] in followchannel.chain_from_hook(data), \
+            "routine %#x is not on the per-tick hook chain" % h["entry"]
+        return ("add_bms_charge_voltage: stepper, Default and Set (groups %s) and the 0FF71 status "
+                "in root %d; routine at %#x"
+                % (h["groups"], h["root"], h["entry"]))
 
 
 @op("set_theme")

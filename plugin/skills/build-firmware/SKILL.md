@@ -13,7 +13,7 @@ this skill or a command says `fireflymcf` (`F=PATH` below; `fireflymcf-tankpatch
 `fireflymcf-g12flash` are beside it). When the line says it did not install, it gives the `pip
 install` command to run by hand; do that. Without the line (the hook did not run), install it
 from GitHub with `pip install "fireflymcf[full] @ git+https://github.com/dbergl/fireflymcf.git"`
-(a release: end the URL `fireflymcf.git@v0.13.1`). Never install it by its bare name: a PyPI
+(a release: end the URL `fireflymcf.git@v0.14.0`). Never install it by its bare name: a PyPI
 package of that name would not be this project. The panel checks checksums,
 not whether the content suits the coach, so a build must be right by construction and described
 honestly. One change you can stand behind beats four you guessed at.
@@ -217,6 +217,12 @@ Ops that show live status add a routine that runs on every screen refresh. A pro
 the 17th refuses with `TICK_CHAIN_FULL`. The panel has no such limit; it is a budget on per-refresh
 work. When a build needs more, tell the owner, then add `"tick_chain_limit": N` at the top level of
 the project (beside `build_name`), with N the count the error names. Don't raise it in advance.
+
+**Projects from before 0.14** allocated display cells from rows a level fill uses as its size (a
+battery fill can draw to the bottom of the screen). From 0.14 those ops grow fresh rows instead,
+and the instances that do report unverified. A pre-0.14 project compiles to new bytes. To rebuild
+the exact image a coach already runs, add `"legacy_spare_rows": true` at the top level, and say
+that build keeps the old rows. Never add it to a new build.
 
 **User ops** (`user:` types) are refused (`USER_OPS`) until `--allow-user-ops` is given, which is
 separate from `--allow-unverified`. Before the first build that runs one, give the owner the risk

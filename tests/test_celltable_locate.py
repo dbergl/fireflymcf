@@ -307,7 +307,10 @@ def test_sramreach_error_is_coded_for_recipes():
 def test_no_spare_beyond_rows(corpus, version):
     data = corpus[version]["mcf"]
     rows = celltables.locate(data).rows
-    spare = statusbind.spare_cell_indices(data)
+    from fireflymcf import stockscope
+    assert statusbind.spare_cell_indices(data) == []     # every old row is a level fill's size
+    with stockscope.legacy_spare_rows_scope(True):
+        spare = statusbind.spare_cell_indices(data)
     assert spare and all(0 <= i < rows for i in spare), [i for i in spare if i >= rows]
 
 
