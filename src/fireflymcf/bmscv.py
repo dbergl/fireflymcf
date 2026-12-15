@@ -1,7 +1,7 @@
 """BMS charge voltage: a settable charge-voltage limit and its live status, on a popup page.
 
 The BMS (SA 0x70) takes a charge-voltage setting over RV-C and reports what it holds. Its wire
-format is the BMS firmware's own (owner, 2026-12-07; not yet run on a coach):
+format is the BMS firmware's own (owner, 2026-12-07; coach-verified the same day):
 
 * **Status** `0x18FF7170` (DGN `0FF71`, from 0x70), after every `0x18FF7070` (about 2 s) and once
   after each command. Little-endian: byte 0 the tag `0x71`; bytes 1-2 the active charge-voltage

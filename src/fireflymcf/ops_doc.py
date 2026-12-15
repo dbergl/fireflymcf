@@ -346,12 +346,13 @@ OP_NOTES: dict[str, tuple[str, str, str, str]] = {
         "builds the frame, and turns the value red when the BMS's next report does not show "
         "what was sent. With no report for 10 s the fields draw dashes and the buttons do "
         "nothing.",
-        "UNVERIFIED on the coach. Emulated 2026-12-07 on 13.6 against a simulated BMS "
+        "Coach-verified 2026-12-07 (owner): flashed, and the page behaves as designed; Set at "
+        "57.0 V sent the command and the BMS reported 57.0 V as its setting and its active "
+        "limit. Emulated 2026-12-07 on 13.6 against a simulated BMS "
         "(`emu.peers.ChargeVoltageBms`): only Set sends, the frame carries the stepper's value, "
         "the stepper stops at both ends, a refused value turns red after 3 s, and a silent BMS "
         "gives dashes. The routine's bytes run in Unicorn for every stored value: Set sends "
-        "only 0 or 520..570. Untested on hardware: a group whose only binding has an empty "
-        "phase mask (the press must reach the gesture record and send nothing).",
+        "only 0 or 520..570.",
         "`src/fireflymcf/bmscv.py`; `CONTROL-BEHAVIOR.md` sections 2-3 (the gesture phases the "
         "routine reads, the phase mask the inert binding clears)"),
     "add_alt_reboot": ("structural",

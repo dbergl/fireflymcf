@@ -13837,7 +13837,7 @@ class AddBmsChargeVoltage(Op):
         SRAM cell area does not prove out on this image (`sramreach`)
     """
 
-    hardware_verified = False
+    hardware_verified = True        # coach-verified 2026-12-07 (owner)
     firmwares = frozenset({"13.6"})
 
     PARAMS = {
@@ -13989,7 +13989,7 @@ class AddBmsChargeVoltage(Op):
         assert h["entry"] in followchannel.chain_from_hook(data), \
             "routine %#x is not on the per-tick hook chain" % h["entry"]
         return ("add_bms_charge_voltage: stepper, Default and Set (groups %s) and the 0FF71 status "
-                "in root %d; routine at %#x (UNVERIFIED)"
+                "in root %d; routine at %#x"
                 % (h["groups"], h["root"], h["entry"]))
 
 

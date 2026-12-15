@@ -40,9 +40,9 @@ def built():
     return res
 
 
-def test_it_compiles_verifies_and_is_unverified(built):
+def test_it_compiles_and_is_hardware_verified(built):
     assert any("add_bms_charge_voltage" in m for m in built.manifest)
-    assert "cv" in built.unverified
+    assert "cv" not in built.unverified
 
 
 @pytest.mark.parametrize("status", [{"limit": {"ref": "screen"}}, None])
